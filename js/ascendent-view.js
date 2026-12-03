@@ -5,7 +5,9 @@
   const two = (x) => String(x).padStart(2, '0');
   // Advisory thresholds, not error bounds or a claim about a person's birth-time precision.
   const ASC_MARGIN = 5, MOON_MARGIN = 2;  // arcminutes from a zodiac boundary
-  let app, place, dirty = false, revision = 0, submitting = false;
+  let app, place, dirty = false, revision = 0, submitting = false, submittedValues = null;
+  const formValues = () => JSON.stringify(['ascDate', 'ascTime', 'ascSecond', 'ascPlaceMode', 'ascPlace',
+    'ascLat', 'ascLon', 'ascTzMode', 'ascOffset'].map((id) => $(id).value));
 
   function parseOffset(raw) {
     const m = /^([+-])(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(raw.trim().replace(/^−/, '-'));
@@ -83,6 +85,7 @@
     $('ascError').hidden = false;
   }
   function resetResult() {
+    submittedValues = null;
     revision += 1;
     dirty = true;
     $('ascBirthForm').removeAttribute('aria-busy');
@@ -229,6 +232,7 @@
     resetResult();
     const ticket = revision, request = readForm();
     if (!request) return;
+    submittedValues = formValues();
     const form = $('ascBirthForm');
     form.setAttribute('aria-busy', 'true');
     try {
@@ -257,6 +261,8 @@
       resetResult();
     }, { autoPick: false });
     const onEdit = () => {
+      // WebKit can deliver change on blur after submit has already read the same value.
+      if (submittedValues !== null && submittedValues === formValues()) return;
       clearValidity();
       syncModes();
       resetResult();

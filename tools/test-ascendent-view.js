@@ -122,6 +122,21 @@ const flush = () => new Promise(setImmediate);
     assert.equal(v.applied.length, 0); assert.equal(v.el('ascResult').hidden, true);
   }
   {
+    let finish;
+    const v = setup(async (_x, b) => new Promise((resolve) => {
+      finish = () => resolve({ ...b, status: 'ambiguous', candidates: [first, second] });
+    }));
+    v.edit('ascPlaceMode', 'coords'); v.edit('ascLat', '55.75'); v.edit('ascLon', '37.61');
+    v.submit();
+    // WebKit can deliver the final input's blur/change after submit has already read its value.
+    v.el('ascBirthForm').emit('change');
+    finish(); await flush();
+    assert.equal(v.el('ascChoice').hidden, false);
+    assert.equal(v.el('ascChoices').children.length, 2);
+    v.el('ascBirthForm').emit('change');
+    assert.equal(v.el('ascChoice').hidden, false);
+  }
+  {
     const v = setup(async (_x, b) => ({ ...b, status: 'ok', candidates: [first] }));
     v.app.current = () => ({ date: '1900-06-01', time: '02:33:08', place: point, offsetSeconds: 0 });
     v.app.chart = {};
@@ -136,5 +151,5 @@ const flush = () => new Promise(setImmediate);
     assert.equal(v.el('ascDate').value, '1900-06-02');
     assert.equal(v.el('ascResult').hidden, true);
   }
-  console.log('ascendent view: 7 scenarios passed (manual seconds/zero/range, overlap, gap, unresolved coordinates, undefined ASC, stale async result, saved-state restoration)');
+  console.log('ascendent view: 8 scenarios passed (manual seconds/zero/range, overlap, gap, unresolved coordinates, undefined ASC, stale async result, delayed unchanged change, saved-state restoration)');
 })().catch(err => { console.error(err); process.exitCode = 1; });

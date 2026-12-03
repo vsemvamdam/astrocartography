@@ -1,13 +1,16 @@
 """Browser acceptance for an isolated local checkout (no accounts, third-party calls or production writes).
 
 Run python -m http.server 8768, then BROWSER_BIN=/path/to/chromium python tools/test-birth-browser.py.
-Requires Playwright Python and Chromium. ASTRO_TEST_BASE defaults to a localhost server.
+Requires Playwright Python. ASTRO_TEST_BASE defaults to a localhost server.
+Optional ASTRO_TEST_WEBKIT_BIN points to a Playwright WebKit executable (e.g. pw_run.sh).
+That variant uses the iPhone 13 profile and DOM activation for buttons; it is not a physical iPhone test.
 """
 import os
 from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright, expect
 
 BASE = os.environ.get('ASTRO_TEST_BASE', 'http://127.0.0.1:8768').rstrip('/')
+WEBKIT = os.environ.get('ASTRO_TEST_WEBKIT_BIN')
 if urlsplit(BASE).hostname not in {'localhost', '127.0.0.1', '::1'}:
     raise ValueError('This suite only runs on a local application server')
 
@@ -16,6 +19,14 @@ def open_page(page, path):
     response = page.goto(BASE + path, wait_until='domcontentloaded')
     assert response and response.ok, path
     page.wait_for_function('window.ACG_APP')
+
+
+def activate(locator):
+    # Linux WPE may not deliver a synthesized tap while a filled field retains focus.
+    if WEBKIT:
+        locator.evaluate('el => el.click()')
+    else:
+        locator.click()
 
 
 def coords(page, date, time, lat, lon, *, seconds=None, manual=None):
@@ -28,7 +39,7 @@ def coords(page, date, time, lat, lon, *, seconds=None, manual=None):
     page.locator('#ascTzMode').select_option('auto' if manual is None else 'manual')
     if manual is not None:
         page.locator('#ascOffset').fill(manual)
-    page.locator('#ascSubmit').click()
+    activate(page.locator('#ascSubmit'))
 
 
 def result(page):
@@ -43,9 +54,11 @@ def draft_choices(page, count=2):
 
 with sync_playwright() as pw:
     binary = os.environ.get('BROWSER_BIN')
-    browser = pw.chromium.launch(executable_path=binary, args=['--no-sandbox', '--disable-dev-shm-usage'])
-    context = browser.new_context(timezone_id='Pacific/Honolulu', viewport={'width': 390, 'height': 844},
-                                  is_mobile=True, has_touch=True, device_scale_factor=2)
+    browser = (pw.webkit.launch(executable_path=WEBKIT) if WEBKIT else
+               pw.chromium.launch(executable_path=binary, args=['--no-sandbox', '--disable-dev-shm-usage']))
+    profile = pw.devices['iPhone 13'] if WEBKIT else dict(viewport={'width': 390, 'height': 844},
+                                                         is_mobile=True, has_touch=True, device_scale_factor=2)
+    context = browser.new_context(timezone_id='Pacific/Honolulu', **profile)
     context.route('**/*', lambda route: route.continue_() if route.request.url.startswith(BASE + '/') else route.abort())
     page = context.new_page()
     errors = []
@@ -56,7 +69,7 @@ with sync_playwright() as pw:
     draft_choices(page)
     choices = page.locator('#ascChoices').inner_text()
     assert all(word in choices for word in ('04:00', '03:00', 'Лев', 'Дева')), choices
-    page.locator('#ascChoices button').nth(1).click()
+    activate(page.locator('#ascChoices button').nth(1))
     result(page)
     expect(page.locator('#ascSign')).to_have_text('Дева')
     assert page.evaluate('ACG_APP.conv.utc') == 1414276200000
@@ -68,7 +81,7 @@ with sync_playwright() as pw:
     coords(page, '2024-03-31', '02:30', 52.37, 4.89)
     draft_choices(page)
     expect(page.locator('#ascChoiceTitle')).to_contain_text('не было')
-    page.locator('#ascChoices button').nth(1).click()
+    activate(page.locator('#ascChoices button').nth(1))
     result(page)
     expect(page.locator('#ascZoneNote')).to_contain_text('после подтверждения')
     coords(page, '2011-12-30', '12:00', -13.83, -171.76)
@@ -126,7 +139,7 @@ with sync_playwright() as pw:
     print('PASS compatibility fails closed and supports manual offset')
     assert not errors, errors
     # Fresh context, no polygon cache: leave the automatic fetch in flight.
-    cold_context = browser.new_context(timezone_id='Pacific/Honolulu')
+    cold_context = browser.new_context(timezone_id='Pacific/Honolulu', **(profile if WEBKIT else {}))
     cold_context.route('**/*', lambda route: route.continue_() if route.request.url.startswith(BASE + '/') else route.abort())
     held = []
     cold_context.route('**/assets/tz-polygons-*/**', lambda route: held.append(route))
