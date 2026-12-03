@@ -36,7 +36,7 @@
   const ruDate = (iso) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || ''); return m ? `${+m[3]} ${MONTHS[+m[2] - 1]} ${m[1]}` : ''; };
 
   let app = null, cfg = null, ready = null, auth = null, db = null, fb = null;
-  let user = null, charts = [], unsub = null, dlg = null, screen = 'login', note = null, busy = false, saveName = '';
+  let user = null, charts = [], unsub = null, dlg = null, screen = 'login', note = null, busy = false, saveName = '', quick = null;
 
   function loadScript(src) {
     return new Promise((res, rej) => {
@@ -77,8 +77,9 @@
         charts = snap.docs.map((d) => Object.assign({ id: d.id }, d.data()));
         renderCharts(); renderPartnerPicker();
       }, (e) => { note = { t: errText(e) }; if (screen === 'profile') render(); });
-      if (screen !== 'profile') { screen = 'profile'; if (dlg && dlg.open) note = note && note.keep ? note : null; }
-    } else if (screen === 'profile' || screen === 'delete') screen = 'login';
+      const next = quick ? 'quickSave' : 'profile';
+      if (screen !== next) { screen = next; if (dlg && dlg.open) note = note && note.keep ? note : null; }
+    } else if (screen === 'profile' || screen === 'delete' || screen === 'quickSave') screen = 'login';
     renderButton(); renderPartnerPicker();
     if (dlg && dlg.open) render();
   }
@@ -109,15 +110,20 @@
       if (a) { e.preventDefault(); act(a.dataset.act, a.dataset.id); }
     });
     dlg.addEventListener('submit', (e) => { e.preventDefault(); submit(e.target.dataset.form, e.target); });
-    dlg.addEventListener('input', (e) => { if (e.target.id === 'accSaveName') saveName = e.target.value; });
+    dlg.addEventListener('close', () => { quick = null; });
+    dlg.addEventListener('input', (e) => {
+      if (e.target.id === 'accSaveName') saveName = e.target.value;
+      if (quick && e.target.id === 'accQuickName') quick.name = e.target.value;
+    });
     return dlg;
   }
-  async function open() {
+  async function open(quickDraft = null) {
     ensureDialog();
+    quick = quickDraft;
     note = null;
-    screen = user ? 'profile' : 'login';
+    screen = user ? (quick ? 'quickSave' : 'profile') : 'login';
     render();
-    if (typeof dlg.showModal === 'function') dlg.showModal(); else dlg.setAttribute('open', '');
+    if (!dlg.open && typeof dlg.showModal === 'function') dlg.showModal(); else dlg.setAttribute('open', '');
     try { await boot(); }
     catch (e) { note = { t: 'Не удалось загрузить модуль входа. Проверьте интернет и обновите страницу.' }; render(); }
   }
@@ -134,7 +140,7 @@
     let h = '';
     if (screen === 'login') {
       h = head('Вход') + `<div class="acc-body">${noteHtml()}
-        <p class="muted">Войдите, чтобы сохранять карты и открывать их с любого устройства.</p>
+        <p class="muted">${quick ? 'Войдите, чтобы сохранить этот расчёт. После входа вы вернётесь к сохранению.' : 'Войдите, чтобы сохранять карты и открывать их с любого устройства.'}</p>
         <form data-form="login" novalidate>
           ${field('accEmail', 'Почта', 'email', 'autocomplete="username" inputmode="email" autocapitalize="off" spellcheck="false" required')}
           ${field('accPass', 'Пароль', 'password', 'autocomplete="current-password" required')}
@@ -188,6 +194,20 @@
           ${btn('Сменить пароль')}
         </form>
         <div class="acc-links"><button type="button" class="link-btn" data-act="profile">Назад</button></div>
+      </div>`;
+    } else if (screen === 'quickSave' && quick) {
+      h = head('Сохранить карту') + `<div class="acc-body">${noteHtml()}
+        <p class="muted">${esc(ruDate(quick.chart.date))}, ${esc(quick.chart.time)}, ${esc(quick.chart.place.name)}</p>
+        ${quick.done ? '<button type="button" class="btn-line" data-act="close">Готово</button>' :
+          `<form data-form="quickSave" class="acc-save" novalidate>
+            <input class="inp" id="accQuickName" maxlength="60" value="${esc(quick.name)}" aria-label="Название карты">
+            <button type="submit" class="btn-main"${busy ? ' disabled' : ''}>Сохранить</button>
+          </form>`}
+        ${user && !user.emailVerified ? `<div class="acc-fine">
+          <p>Почта не подтверждена. Карту можно сохранить сейчас.</p>
+          <div class="acc-links"><button type="button" class="link-btn" data-act="verified">Я подтвердил(а)</button>
+          <button type="button" class="link-btn" data-act="resend">Отправить письмо ещё раз</button></div>
+        </div>` : ''}
       </div>`;
     } else {
       const cur = app.current(), p = app.state.partner;
@@ -304,6 +324,7 @@
     } catch (e) { note = { t: errText(e) }; render(); }
   }
   async function submit(kind, form) {
+    if (busy) return;
     const v = (id) => { const el = form.querySelector('#' + id); return el ? el.value.trim() : ''; };
     const raw = (id) => { const el = form.querySelector('#' + id); return el ? el.value : ''; };
     note = null;
@@ -316,6 +337,7 @@
       if (raw('accPass') !== raw('accPass2')) return fail('Пароли не совпадают.');
     }
     if ((kind === 'login' || kind === 'register' || kind === 'reset') && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(keep.email)) return fail('Проверьте адрес почты.');
+    if (kind === 'quickSave' && (!quick || quick.done || !v('accQuickName'))) return fail('Дайте карте название.');
     if (kind === 'save' && !v('accSaveName')) return fail('Дайте карте название.');
     if (kind === 'delete' && !raw('accDelPass')) return fail('Введите пароль, чтобы подтвердить удаление.');
     busy = true;
@@ -326,11 +348,20 @@
         await auth.signInWithEmailAndPassword(keep.email, raw('accPass'));
       } else if (kind === 'register') {
         const pass = raw('accPass');
+        const draft = quick;
         const cred = await auth.createUserWithEmailAndPassword(keep.email, pass);
         if (keep.name) await cred.user.updateProfile({ displayName: keep.name });
-        await withContinue((s) => cred.user.sendEmailVerification(s));
-        user = auth.currentUser; screen = 'profile';
-        note = { t: 'Аккаунт создан.', ok: true, keep: true };
+        let mailSent = true;
+        try { await withContinue((s) => cred.user.sendEmailVerification(s)); }
+        catch (e) {
+          if (!draft || quick !== draft) throw e;
+          mailSent = false;
+        }
+        user = auth.currentUser;
+        screen = quick ? 'quickSave' : 'profile';
+        note = draft && quick === draft
+          ? { t: mailSent ? 'Аккаунт создан. Письмо для подтверждения отправлено.' : 'Аккаунт создан, но письмо для подтверждения не отправилось.', ok: mailSent, keep: true }
+          : { t: 'Аккаунт создан.', ok: true, keep: true };
         renderButton();
       } else if (kind === 'reset') {
         await withContinue((s) => auth.sendPasswordResetEmail(keep.email, s));
@@ -344,6 +375,14 @@
         busy = false;
         await deleteAccount(raw('accDelPass'));
         return;
+      } else if (kind === 'quickSave') {
+        const draft = quick;
+        if (!user || !draft || draft.done) throw new Error('Войдите и откройте сохранение карты снова.');
+        await chartsRef().add({ ...draft.chart, name: v('accQuickName').slice(0, 60), createdAt: fb.firestore.FieldValue.serverTimestamp() });
+        if (quick === draft) {
+          draft.done = true;
+          note = { t: 'Карта сохранена.', ok: true };
+        }
       } else if (kind === 'save') {
         const cur = app.current();
         if (!app.chart) throw new Error('Сначала проверьте дату, место и время рождения.');
@@ -365,13 +404,21 @@
   }
 
   window.Account = {
+    openQuickSave() {
+      if (!cfg?.apiKey || !app.chart || !app.conv) return false;
+      const cur = app.current();
+      if (!cur.date || !cur.time || !cur.place) return false;
+      const chart = { date: cur.date, time: cur.time, place: cleanPlace(cur.place), ...savedTiming(cur) };
+      void open({ chart, name: 'Моя карта', done: false });
+      return true;
+    },
     charts: () => charts.map((c) => ({ id: c.id, name: c.name, date: c.date })),
     init(a) {
       app = a;
       cfg = window.FIREBASE_CONFIG;
       if (!cfg || !cfg.apiKey) return;          // no Firebase project yet: the site works without an account
       renderButton();
-      $('accBtn').addEventListener('click', open);
+      $('accBtn').addEventListener('click', () => void open());
       const sel = $('pSaved');
       if (sel) sel.addEventListener('change', () => {
         const c = charts.find((x) => x.id === sel.value);

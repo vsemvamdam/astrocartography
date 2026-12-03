@@ -65,6 +65,8 @@
     setPosition('ascSign', 'ascDegree', computed.asc);
     setPosition('ascMoonSign', 'ascMoonDegree', computed.moon);
     $('ascNatalLink').hidden = !Number.isFinite(computed.asc);
+    $('ascSave').hidden = !Number.isFinite(computed.asc);
+    $('ascSaveStatus').textContent = '';
     if (!Number.isFinite(computed.asc)) details.push('На этих координатах или в этот момент Асцендент не имеет однозначного значения.');
     $('ascZone').textContent = `Часовой пояс: ${zone || 'не определён'}. Смещение на дату рождения: ${offsetLabel(candidate.offsetSeconds)}${manual}.`;
     $('ascCoordinates').textContent = `${p.lat.toFixed(5)}°, ${ACG.norm180(p.lon).toFixed(5)}°`;
@@ -93,6 +95,12 @@
     $('ascChoice').hidden = true;
     $('ascError').hidden = true;
   }
+  const presetMinutes = [...new Set([...Array.from({ length: 27 }, (_, i) => (i - 12) * 60),
+    -630, -570, -210, 210, 270, 330, 345, 390, 525, 570, 630, 765, 825])].sort((a, b) => a - b);
+  function syncOffsetPreset() {
+    const seconds = parseOffset($('ascOffset').value);
+    $('ascOffsetPreset').value = seconds !== null && presetMinutes.includes(seconds / 60) ? String(seconds) : '';
+  }
   function syncModes() {
     const coords = $('ascPlaceMode').value === 'coords', manual = $('ascTzMode').value === 'manual';
     $('ascCityBox').hidden = coords;
@@ -106,6 +114,8 @@
     $('ascOffsetBox').hidden = !manual;
     $('ascOffset').required = manual;
     $('ascOffset').disabled = !manual;
+    $('ascOffsetPreset').disabled = !manual;
+    syncOffsetPreset();
     $('ascSubmit').textContent = manual ? 'Рассчитать с указанным смещением' : 'Рассчитать';
   }
   function update() {
@@ -260,7 +270,16 @@
       city.setCustomValidity('');
       resetResult();
     }, { autoPick: false });
-    const onEdit = () => {
+    const preset = $('ascOffsetPreset');
+    for (const minutes of presetMinutes) {
+      const option = add('option', offsetLabel(minutes * 60), preset);
+      option.value = String(minutes * 60);
+    }
+    const onEdit = (event) => {
+      if (event?.target === preset) {
+        if (event.type !== 'change' || preset.value === '') return;
+        $('ascOffset').value = offsetLabel(Number(preset.value)).slice(3);
+      }
       // WebKit can deliver change on blur after submit has already read the same value.
       if (submittedValues !== null && submittedValues === formValues()) return;
       clearValidity();
@@ -270,6 +289,10 @@
     form.addEventListener('input', onEdit);
     form.addEventListener('change', onEdit);
     form.addEventListener('submit', (event) => void submit(event));
+    $('ascSave').addEventListener('click', () => {
+      if ($('ascResult').hidden || $('ascSave').hidden) return;
+      if (!window.Account?.openQuickSave()) $('ascSaveStatus').textContent = 'Сохранение сейчас недоступно. Расчёт остался на экране.';
+    });
     window.addEventListener('astrosky:view', (event) => {
       if (event.detail === 'ascendent') return;
       if (dirty) { dirty = false; revision += 1; }

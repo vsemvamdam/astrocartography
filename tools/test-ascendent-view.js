@@ -151,5 +151,31 @@ const flush = () => new Promise(setImmediate);
     assert.equal(v.el('ascDate').value, '1900-06-02');
     assert.equal(v.el('ascResult').hidden, true);
   }
-  console.log('ascendent view: 8 scenarios passed (manual seconds/zero/range, overlap, gap, unresolved coordinates, undefined ASC, stale async result, delayed unchanged change, saved-state restoration)');
+  {
+    const v = setup(async (x, b) => ({ ...b, status: 'ok', candidates: [{ ...first, offsetSeconds: x.offsetSeconds, source: 'manual' }] }));
+    v.edit('ascTzMode', 'manual');
+    const picker = v.el('ascOffsetPreset'), form = v.el('ascBirthForm');
+    assert.equal(picker.value, ''); assert.equal(picker.disabled, false);
+    assert.ok(picker.children.some(o => o.value === '20700' && o.textContent === 'UTC+05:45'));
+    picker.value = '20700'; form.emit('input', {target: picker, type: 'input'});
+    assert.equal(v.el('ascOffset').value, '');
+    form.emit('change', {target: picker, type: 'change'});
+    assert.equal(v.el('ascOffset').value, '+05:45'); v.submit(); await flush();
+    assert.equal(v.requests.at(-1).offsetSeconds, 20700);
+    v.edit('ascOffset', '+05:41:16');
+    assert.equal(picker.value, '');
+    v.submit(); await flush(); assert.equal(v.requests.at(-1).offsetSeconds, 20476);
+    picker.value = '0'; form.emit('change', {target: picker, type: 'change'});
+    assert.equal(v.el('ascOffset').value, '+00:00'); v.submit(); await flush();
+    assert.equal(v.requests.at(-1).offsetSeconds, 0);
+    v.edit('ascTzMode', 'auto'); assert.equal(picker.disabled, true);
+  }
+  {
+    const v = setup(async (_x, b) => ({ ...b, status: 'ok', candidates: [first] }));
+    v.submit(); await flush();
+    assert.equal(v.el('ascSave').hidden, false);
+    v.el('ascSave').emit('click');
+    assert.match(v.el('ascSaveStatus').textContent, /недоступно/);
+  }
+  console.log('ascendent view: 10 scenarios passed (manual seconds/zero/range, overlap, gap, unresolved coordinates, undefined ASC, stale async result, delayed unchanged change, saved-state restoration, UTC presets, save button fallback)');
 })().catch(err => { console.error(err); process.exitCode = 1; });
