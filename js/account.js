@@ -203,6 +203,11 @@
             <input class="inp" id="accQuickName" maxlength="60" value="${esc(quick.name)}" aria-label="Название карты">
             <button type="submit" class="btn-main"${busy ? ' disabled' : ''}>Сохранить</button>
           </form>`}
+        ${user && !user.emailVerified ? `<div class="acc-fine">
+          <p>Почта не подтверждена. Карту можно сохранить сейчас.</p>
+          <div class="acc-links"><button type="button" class="link-btn" data-act="verified">Я подтвердил(а)</button>
+          <button type="button" class="link-btn" data-act="resend">Отправить письмо ещё раз</button></div>
+        </div>` : ''}
       </div>`;
     } else {
       const cur = app.current(), p = app.state.partner;
@@ -343,11 +348,20 @@
         await auth.signInWithEmailAndPassword(keep.email, raw('accPass'));
       } else if (kind === 'register') {
         const pass = raw('accPass');
+        const draft = quick;
         const cred = await auth.createUserWithEmailAndPassword(keep.email, pass);
         if (keep.name) await cred.user.updateProfile({ displayName: keep.name });
-        await withContinue((s) => cred.user.sendEmailVerification(s));
-        user = auth.currentUser; screen = quick ? 'quickSave' : 'profile';
-        note = { t: 'Аккаунт создан.', ok: true, keep: true };
+        let mailSent = true;
+        try { await withContinue((s) => cred.user.sendEmailVerification(s)); }
+        catch (e) {
+          if (!draft || quick !== draft) throw e;
+          mailSent = false;
+        }
+        user = auth.currentUser;
+        screen = quick ? 'quickSave' : 'profile';
+        note = draft && quick === draft
+          ? { t: mailSent ? 'Аккаунт создан. Письмо для подтверждения отправлено.' : 'Аккаунт создан, но письмо для подтверждения не отправилось.', ok: mailSent, keep: true }
+          : { t: 'Аккаунт создан.', ok: true, keep: true };
         renderButton();
       } else if (kind === 'reset') {
         await withContinue((s) => auth.sendPasswordResetEmail(keep.email, s));
