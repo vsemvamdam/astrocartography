@@ -978,6 +978,13 @@ body:is([data-natmode="natal"], [data-natmode="solar"], [data-natmode="lunar"]) 
 .asc-form .asc-submit { justify-self: start; min-height: 44px; padding-inline: 18px; background: var(--press); border-color: var(--press); color: var(--brass-ink); font-weight: 600; }
 .asc-form:disabled .asc-submit { opacity: .55; }
 .asc-result { scroll-margin-top: 90px; }
+.asc-offset-options { display: grid; gap: 6px; min-width: 0; }
+.asc-offset-options select { min-height: 44px; }
+.asc-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin-top: 8px; }
+.asc-actions .asc-next { margin-top: 0; }
+.asc-save { min-height: 44px; padding-inline: 16px; color: var(--brass-ink); background: var(--press); border-color: var(--press); font-weight: 600; }
+.asc-save-status:not(:empty) { margin-top: 8px; }
+@media (max-width: 480px) { .asc-actions { flex-direction: column; align-items: flex-start; } }
 .asc-cards { display: grid; gap: 10px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .asc-cards h2 { margin: 0; color: var(--muted); font-size: 14px; font-weight: 500; }
 .asc-sign { display: block; margin-top: 6px; font: clamp(24px, 6.7vw, 30px)/1.12 var(--f-display); overflow-wrap: anywhere; }
@@ -2326,7 +2333,14 @@ body[data-view="doc"] .panel { display: none !important; }
             <div class="field"><label for="ascTzMode">Смещение от UTC</label>
               <select class="inp" id="ascTzMode"><option value="auto">Автоматически</option><option value="manual">Вручную</option></select>
             </div>
-            <div class="field" id="ascOffsetBox" hidden><label for="ascOffset">Ручное смещение</label><input class="inp" id="ascOffset" type="text" placeholder="+04:00:00" aria-describedby="ascOffsetHint" spellcheck="false" disabled><small id="ascOffsetHint">Знак, часы, минуты и, если нужны, секунды. Например +05:41:16.</small></div>
+            <div class="field asc-place" id="ascOffsetBox" hidden>
+              <div class="asc-offset-options"><label for="ascOffsetPreset">Выбрать смещение</label>
+                <select class="inp" id="ascOffsetPreset" disabled><option value="" disabled>Выберите UTC-смещение</option></select>
+                <label for="ascOffset">Точное смещение</label>
+                <input class="inp" id="ascOffset" type="text" placeholder="+04:00:00" aria-describedby="ascOffsetHint" spellcheck="false" disabled>
+                <small id="ascOffsetHint">Можно ввести любое известное смещение до секунды, например +05:41:16.</small>
+              </div>
+            </div>
           </div>
           <button class="pill asc-submit" id="ascSubmit" type="submit">Рассчитать</button>
           <p class="status asc-error" id="ascError" role="alert" hidden></p>
@@ -2350,7 +2364,11 @@ body[data-view="doc"] .panel { display: none !important; }
         </dl>
         <p class="asc-meta" id="ascZoneNote" hidden></p>
         <p class="asc-meta asc-alert" id="ascBoundary" hidden></p>
-        <a class="asc-next" id="ascNatalLink" href="/natalnaya-karta/">Открыть полную натальную карту →</a>
+        <div class="asc-actions">
+          <button type="button" class="pill asc-save" id="ascSave" hidden>Сохранить карту</button>
+          <a class="asc-next" id="ascNatalLink" href="/natalnaya-karta/">Открыть полную натальную карту →</a>
+        </div>
+        <div class="muted asc-save-status" id="ascSaveStatus" role="status"></div>
       </div>
       <p class="asc-meta">Границы часовых поясов: <a href="https://github.com/evansiroky/timezone-boundary-builder">Timezone Boundary Builder</a>, данные <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a> (<a href="https://opendatacommons.org/licenses/odbl/1-0/">ODbL</a>). <a href="https://github.com/vsemvamdam/astrocartography/tree/main/assets/tz-polygons-2026d">Файлы границ</a>.</p>
     </div>
@@ -2777,7 +2795,7 @@ addEventListener('DOMContentLoaded', function () {
 <script src="js/pdf-export.js?v=20261118tg"></script>
 <script src="js/child.js?v=20261118b"></script>
 <script src="js/natal-view.js?v=20261203accuracy"></script>
-<script src="js/ascendent-view.js?v=20261203accuracy"></script>
+<script src="js/ascendent-view.js?v=20261203savepicker"></script>
 <script src="js/cycles.js?v=20261113psy2"></script>
 <script src="js/tools-view.js?v=20261203accuracy"></script>
 <script src="js/diary.js?v=20261203accuracy"></script>
@@ -2786,7 +2804,7 @@ addEventListener('DOMContentLoaded', function () {
 <script src="js/sport.js?v=20261107qa"></script>
 <script src="js/sport-view.js?v=20261107qa"></script>
 <script src="js/firebase-config.js?v=20261104u"></script>
-<script src="js/account.js?v=20261203accuracy"></script>
+<script src="js/account.js?v=20261203savepicker"></script>
 <script src="js/home-view.js?v=20261127herointro"></script>
 <script src="js/page-texts.js?v=20261127ascendent"></script>
 <script src="js/pages.js?v=20261120docs"></script>
