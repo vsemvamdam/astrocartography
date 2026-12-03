@@ -1,108 +1,110 @@
 #!/usr/bin/env node
-/* Builds js/tz-history.js: time zone facts before 1970 that browsers do not have.
-
-   1. hist — the full history before 1970 of the zones where the browser's time zone data (ICU) is wrong. Since 2022
-      IANA merges zones that agree after 1970 (Oslo and Stockholm into Berlin, Reykjavik into Abidjan, Amsterdam into
-      Brussels…); their older history lives only in "backzone", and ICU in Chrome, Firefox and Node is built without it.
-   2. mean — when a zone was still on local mean time (LMT in tzdata). For those years the site takes the mean time of
-      the birthplace itself, from its longitude, as astrologers do, instead of the mean time of the city that names the
-      zone. A city's mean time that was the legal time of a whole country (Paris 1891–1911, Dublin 1880–1916, Amsterdam
-      1909–1937…) stays as it is. The Russian Empire had no legal standard time: there the city mean times of tzdata
-      (Moscow, Minsk, Perm, Irkutsk, Tbilisi, Riga, Tallinn…) count as local mean time too, up to the first standard time.
-
-   Needs compiled tzdata built WITH backzone (Debian and Ubuntu tzdata since 2022, ZONEINFO=/usr/share/zoneinfo).
-   Run: node tools/build_tz_history.js            → writes js/tz-history.js and prints what differs from ICU */
+/* Generate a deterministic civil-time snapshot from verified upstream IANA tzdata.
+   Usage: curl -fLO https://data.iana.org/time-zones/releases/tzdata2026f.tar.gz
+          node tools/build_tz_history.js /path/to/tzdata2026f.tar.gz [--check]
+   Requires GNU zic/zdump (tested glibc 2.41), GNU make, awk and tar. No network here. */
 'use strict';
-const fs = require('fs');
-const path = require('path');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { execFileSync } = require('node:child_process');
+
 const ROOT = path.join(__dirname, '..');
-const ZI = process.env.ZONEINFO || '/usr/share/zoneinfo';
-globalThis.window = globalThis;
-require(path.join(ROOT, 'js', 'data.js'));
-const TZS = globalThis.ACG_DATA.tzs;
-const END = Date.UTC(1970, 0, 1) / 1000;
-const version = (fs.readFileSync(path.join(ZI, 'tzdata.zi'), 'utf8').match(/^# version (\S+)/) || [])[1] || '?';
+const VERSION = '2026f';
+const SHA256 = '01b4a91cec5167ed48c11e8ab78f2048cead78ce94b0cafcad0ae8c5a3044d3d';
+const START_YEAR = 1799, END_YEAR = 2102, SPLIT_YEAR = 2027;
+const epoch = (year) => Date.UTC(year, 0, 1) / 1000;
+const START = epoch(START_YEAR), END = epoch(END_YEAR), SPLIT = epoch(SPLIT_YEAR);
+const SOURCE = path.resolve(process.argv[2] || '');
+const RU_EMPIRE = new Set(('Europe/Moscow Europe/Minsk Europe/Kiev Europe/Kyiv Europe/Zaporozhye Europe/Simferopol Europe/Chisinau Europe/Riga Europe/Tallinn ' +
+  'Europe/Vilnius Europe/Samara Europe/Volgograd Europe/Saratov Europe/Kirov Europe/Astrakhan Europe/Ulyanovsk Asia/Yekaterinburg Asia/Omsk ' +
+  'Asia/Novosibirsk Asia/Barnaul Asia/Tomsk Asia/Novokuznetsk Asia/Krasnoyarsk Asia/Irkutsk Asia/Chita Asia/Yakutsk Asia/Vladivostok Asia/Khandyga Asia/Ust-Nera ' +
+  'Asia/Magadan Asia/Sakhalin Asia/Srednekolymsk Asia/Kamchatka Asia/Anadyr Asia/Tbilisi Asia/Baku Asia/Yerevan Asia/Almaty Asia/Tashkent Asia/Samarkand ' +
+  'Asia/Bishkek Asia/Dushanbe Asia/Ashgabat Asia/Qyzylorda Asia/Aqtobe Asia/Aqtau Asia/Atyrau Asia/Oral Asia/Qostanay').split(' '));
 
-/* TZif (RFC 8536): the 64-bit block of version 2+ files */
-// old names the site keeps (Europe/Kiev, Pacific/Enderbury): the link lines of tzdata.zi give the zone they point to
-const LINKS = Object.fromEntries(fs.readFileSync(path.join(ZI, 'tzdata.zi'), 'utf8').split('\n').filter((l) => l.startsWith('L ')).map((l) => l.split(' ').slice(1).reverse()));
-const RENAMED = { 'Pacific/Enderbury': 'Pacific/Kanton', ...LINKS };
-function readTzif(tz) {
-  const f = path.join(ZI, tz), b = fs.readFileSync(fs.existsSync(f) ? f : path.join(ZI, RENAMED[tz] || tz));
-  if (b.toString('latin1', 0, 4) !== 'TZif') throw new Error(tz + ': not TZif');
-  const counts = (o) => [0, 1, 2, 3, 4, 5].map((k) => b.readUInt32BE(o + 20 + 4 * k));
-  let [isut, isstd, leap, timecnt, typecnt, charcnt] = counts(0);
-  let o = 44 + timecnt * 5 + typecnt * 6 + charcnt + leap * 8 + isstd + isut;   // skip the 32-bit block
-  if (b[4] < 0x32) throw new Error(tz + ': version 1 file');
-  [isut, isstd, leap, timecnt, typecnt, charcnt] = counts(o);
-  o += 44;
-  const times = []; for (let i = 0; i < timecnt; i++) times.push(Number(b.readBigInt64BE(o + 8 * i)));
-  o += 8 * timecnt;
-  const idx = []; for (let i = 0; i < timecnt; i++) idx.push(b[o + i]);
-  o += timecnt;
-  const types = [];
-  for (let i = 0; i < typecnt; i++) types.push({ off: b.readInt32BE(o + 6 * i), dst: b[o + 6 * i + 4], ai: b[o + 6 * i + 5] });
-  o += 6 * typecnt;
-  const chars = b.toString('latin1', o, o + charcnt);
-  for (const t of types) t.abbr = chars.slice(t.ai, chars.indexOf('\0', t.ai));
-  // periods before 1970: the first one is time type 0, from the beginning of time
-  const per = [{ s: -Infinity, ...types[0] }];
-  for (let i = 0; i < timecnt; i++) {
-    if (times[i] >= END) break;
-    const t = types[idx[i]], last = per[per.length - 1];
-    if (times[i] < -1e11) { per[0] = { s: -Infinity, ...t }; continue; }      // "big bang" entry of fat files
-    if (t.off === last.off && t.dst === last.dst && t.abbr === last.abbr) continue;
-    per.push({ s: times[i], ...t });
-  }
-  return per;
+function run(bin, args, cwd) {
+  return execFileSync(bin, args, { cwd, encoding: 'utf8', env: { ...process.env, TZ: 'UTC', LC_ALL: 'C' }, maxBuffer: 8 * 1024 * 1024 });
 }
-
-const fmt = {};
-function icuOff(tz, sec) {        // the browser's offset, in seconds (the same arithmetic as ACG.tzOffsetMin)
-  const f = fmt[tz] || (fmt[tz] = new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', era: 'short', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' }));
-  const p = f.formatToParts(new Date(sec * 1000)), g = (t) => +(p.find((x) => x.type === t) || { value: 0 }).value;
-  let y = g('year'); if (/^B/.test((p.find((x) => x.type === 'era') || {}).value || '')) y = 1 - y;
-  return (Date.UTC(y, g('month') - 1, g('day'), g('hour') % 24, g('minute'), g('second')) / 1000) - sec;
-}
-const offAt = (per, sec) => { let k = 0; while (k + 1 < per.length && per[k + 1].s <= sec) k++; return per[k].off; };
-
-const RU_EMPIRE = new Set(['Europe/Moscow', 'Europe/Minsk', 'Europe/Kiev', 'Europe/Kyiv', 'Europe/Zaporozhye', 'Europe/Simferopol', 'Europe/Chisinau', 'Europe/Riga', 'Europe/Tallinn',
-  'Europe/Vilnius', 'Europe/Samara', 'Europe/Volgograd', 'Europe/Saratov', 'Europe/Kirov', 'Europe/Astrakhan', 'Europe/Ulyanovsk', 'Asia/Yekaterinburg', 'Asia/Omsk',
-  'Asia/Novosibirsk', 'Asia/Barnaul', 'Asia/Tomsk', 'Asia/Novokuznetsk', 'Asia/Krasnoyarsk', 'Asia/Irkutsk', 'Asia/Chita', 'Asia/Yakutsk', 'Asia/Vladivostok',
-  'Asia/Khandyga', 'Asia/Ust-Nera', 'Asia/Magadan', 'Asia/Sakhalin', 'Asia/Srednekolymsk', 'Asia/Kamchatka', 'Asia/Anadyr', 'Asia/Tbilisi', 'Asia/Baku', 'Asia/Yerevan',
-  'Asia/Almaty', 'Asia/Tashkent', 'Asia/Samarkand', 'Asia/Bishkek', 'Asia/Dushanbe', 'Asia/Ashgabat', 'Asia/Qyzylorda', 'Asia/Aqtobe', 'Asia/Aqtau', 'Asia/Atyrau',
-  'Asia/Oral', 'Asia/Qostanay']);
-const hist = {}, mean = {}, report = [];
-const FROM = Date.UTC(1800, 0, 1) / 1000;
-for (const tz of TZS) {
-  let per;
-  try { per = readTzif(tz); } catch (e) { report.push(`${tz}: ${e.message}`); continue; }
-  // where ICU is wrong: monthly samples and both sides of every transition, 1800–1970
-  const probes = [];
-  for (let s = FROM; s < END; s += 30.44 * 86400) probes.push(Math.round(s));
-  for (const p of per) if (p.s > FROM) probes.push(p.s - 1, p.s + 1);
-  let bad = 0, worst = 0;
-  for (const s of probes) { const d = Math.abs(icuOff(tz, s) - offAt(per, s)); if (d > 0.5) { bad++; worst = Math.max(worst, d); } }
-  if (bad) {
-    hist[tz] = per.flatMap((p) => [p.s === -Infinity ? null : p.s, p.off]);
-    report.push(`${tz}: ICU differs before 1970 in ${bad} of ${probes.length} probes, up to ${Math.round(worst / 60)} min`);
-  }
-  // local mean time; in the Russian Empire zones also the mean time of the zone's city (no summer time, not a whole quarter hour)
-  const m = [];
-  per.forEach((p, k) => {
-    if (p.dst) return;
-    if (p.abbr !== 'LMT' && !(RU_EMPIRE.has(tz) && p.off % 900 !== 0)) return;
-    const e = k + 1 < per.length ? per[k + 1].s : END;
-    if (m.length && m[m.length - 1] === p.s) m[m.length - 1] = e; else m.push(p.s === -Infinity ? null : p.s, e);
+function listDir(dir, prefix = '') {
+  return fs.readdirSync(dir).flatMap((name) => {
+    const location = path.join(dir, name), id = prefix + name;
+    return fs.lstatSync(location).isDirectory() ? listDir(location, id + '/') : [id];
   });
-  if (m.length) mean[tz] = m;
+}
+function readOffset(s) {
+  const match = /^([+-])(\d{2})(\d{2})?(\d{2})?$/.exec(s);
+  if (!match) throw new Error('Malformed zdump offset: ' + s);
+  return (match[1] === '-' ? -1 : 1) * (3600 * +match[2] + 60 * +(match[3] || 0) + +(match[4] || 0));
+}
+function readZone(zoneDir, zone) {
+  const lines = run('zdump', ['-i', '-c', START_YEAR + ',' + END_YEAR, path.join(zoneDir, zone)]).trim().split('\n').slice(1);
+  const periods = [];
+  for (const line of lines) {
+    const [day, clock, offset, abbr = '', dst] = line.split('\t');
+    const off = readOffset(offset);
+    const mean = +(dst !== '1' && (abbr === 'LMT' || (RU_EMPIRE.has(zone) && off % 900 !== 0)));
+    const dateTime = clock === '-' ? null : clock.split(':').map(Number);
+    const at = day === '-' ? START : Date.parse(day + 'T00:00:00Z') / 1000 + (dateTime[0] * 3600 + (dateTime[1] || 0) * 60 + (dateTime[2] || 0)) - off;
+    if (!Number.isSafeInteger(at) || at < START || at >= END || Math.abs(off) > 86400) throw new Error('Invalid period: ' + zone + ': ' + line);
+    const prev = periods[periods.length - 1];
+    if (prev && at <= prev[0]) {
+      if (at === prev[0]) { periods[periods.length - 1] = [at, off, mean]; continue; }
+      throw new Error('Out-of-order transition: ' + zone);
+    }
+    if (!prev || prev[1] !== off || prev[2] !== mean) periods.push([at, off, mean]);
+  }
+  if (!periods.length || periods[0][0] !== START) throw new Error('No initial offset: ' + zone);
+  return periods;
+}
+function encode(periods, start) {
+  const bytes = [];
+  function uint(value) {
+    if (!Number.isSafeInteger(value) || value < 0) throw new Error('Invalid unsigned value: ' + value);
+    while (value >= 128) { bytes.push(value % 128 + 128); value = Math.floor(value / 128); }
+    bytes.push(value);
+  }
+  let prev = start;
+  for (const [at, offset, mean] of periods) {
+    uint(at - prev);
+    uint((offset < 0 ? -offset * 2 - 1 : offset * 2) * 2 + mean);
+    prev = at;
+  }
+  return Buffer.from(bytes).toString('base64');
 }
 
-const out = `/* Time zone history before 1970 that browsers lack. Generated by tools/build_tz_history.js from tzdata ${version} with backzone; do not edit.
-   hist: [start, offset, start, offset, …] in Unix seconds, the first start is the beginning of time (null), valid until 1970.
-   mean: [from, to, …] — when the zone was still on a mean time; the site then takes the mean time of the birthplace. */
-window.TZ_HISTORY = ${JSON.stringify({ v: version, until: END, hist, mean })};
-`;
-fs.writeFileSync(path.join(ROOT, 'js', 'tz-history.js'), out);
-console.log(report.join('\n'));
-console.log(`zones ${TZS.length}; with own history ${Object.keys(hist).length}; with mean time ${Object.keys(mean).length}; ${(out.length / 1024).toFixed(1)} KB`);
+if (!process.argv[2] || !fs.statSync(SOURCE).isFile()) throw new Error('Pass the tzdata' + VERSION + '.tar.gz archive.');
+if (crypto.createHash('sha256').update(fs.readFileSync(SOURCE)).digest('hex') !== SHA256) throw new Error('IANA archive SHA-256 mismatch.');
+const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'astrosky-tz-'));
+try {
+  const input = path.join(temp, 'src'), zoneDir = path.join(temp, 'zoneinfo');
+  fs.mkdirSync(input); fs.mkdirSync(zoneDir);
+  run('tar', ['xzf', SOURCE, '-C', input]);
+  if (fs.readFileSync(path.join(input, 'version'), 'utf8').trim() !== VERSION) throw new Error('tzdata release mismatch.');
+  // Use all IANA backzone definitions, not the Intl/ICU post-1970 merges.
+  run('make', ['main.zi', 'PACKRATDATA=backzone', 'PACKRATLIST='], input);
+  run('zic', ['-b', 'fat', '-d', zoneDir, 'main.zi'], input);
+  const ids = listDir(zoneDir).filter((id) => id !== 'Factory').sort();
+  const zones = Object.create(null), segments = [], index = new Map();
+  function intern(value) {
+    if (!index.has(value)) { index.set(value, segments.length); segments.push(value); }
+    return index.get(value);
+  }
+  for (const zone of ids) {
+    const periods = readZone(zoneDir, zone);
+    const head = periods.filter(([at]) => at < SPLIT);
+    const tail = periods.filter(([at]) => at >= SPLIT);
+    if (!tail.length || tail[0][0] !== SPLIT) tail.unshift([SPLIT, ...head[head.length - 1].slice(1)]);
+    zones[zone] = [intern(encode(head, START)), intern(encode(tail, SPLIT))];
+  }
+  const header = '/* IANA tzdata ' + VERSION + ' (public domain, with backzone); generated by tools/build_tz_history.js. Do not edit. */\n';
+  const out = header + '(typeof window !== "undefined" ? window : globalThis).TZ_HISTORY = ' +
+    JSON.stringify({ v: VERSION, from: START, until: END, split: SPLIT, zones, segments }) + ';\n';
+  const output = path.join(ROOT, 'js', 'tz-history.js');
+  if (process.argv.includes('--check')) {
+    if (fs.readFileSync(output, 'utf8') !== out) throw new Error('Generated data differs: ' + output);
+  } else fs.writeFileSync(output, out);
+  console.log(`tzdata ${VERSION}: ${ids.length} identifiers, ${segments.length} unique transition sequences, ${Buffer.byteLength(out)} bytes`);
+} finally {
+  fs.rmSync(temp, { recursive: true, force: true });
+}

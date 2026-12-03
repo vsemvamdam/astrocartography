@@ -142,6 +142,7 @@
   function scoreSolarPlace(chart, lat, lon, house) {
     const ramc = n360(chart.gast + lon);
     const H = N.computeHouses(house || 'P', ramc, chart.eps, lat);
+    if (!H.valid) return null;
     let score = 0;
     const parts = [];
     for (const b of chart.bodies) {
@@ -160,8 +161,10 @@
     return { score, parts: parts.sort((x, y) => Math.abs(y.s) - Math.abs(x.s)), asc: H.asc, mc: H.mc, used: H.used };
   }
   function rankSolarCities(chart, cities, house) {
-    return cities.map((city) => Object.assign({ city }, scoreSolarPlace(chart, city.lat, city.lon, house)))
-      .sort((x, y) => y.score - x.score);
+    return cities.flatMap((city) => {
+      const score = scoreSolarPlace(chart, city.lat, city.lon, house);
+      return score ? [{ city, ...score }] : [];
+    }).sort((x, y) => y.score - x.score);
   }
 
   /* ================================ synastry ================================ */
@@ -193,6 +196,7 @@
     const ramc = n360(Math.atan2(Math.sin(mc * D2R) * Math.cos(eps * D2R), Math.cos(mc * D2R)) * R2D);
     const lat = (natA.lat + natB.lat) / 2;
     const H = N.computeHouses(house || 'P', ramc, eps, lat);
+    if (!H.valid) return null;
     const pts = [];
     for (const pa of natA.points) {
       const pb = natB.points.find((q) => q.id === pa.id);

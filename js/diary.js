@@ -71,9 +71,15 @@
     const period = (utc, location, id, system, cache) => {
       if (!cache.has(utc)) {
         const returnChart = A.computeChart(utc, { node: state.nodeMode });
-        const reading = N.computeNatal(returnChart, location.lat, location.lon, { house: system });
-        const p = reading.points.find((point) => point.id === id);
-        cache.set(utc, { utc, location, house: p.house, topic: houses[p.house] });
+        const angles = N.angleStatus(returnChart.gast + location.lon, returnChart.eps, location.lat);
+        if (angles.valid && Number.isFinite(location.lon) && Math.abs(location.lon) <= 180) {
+          const reading = N.computeNatal(returnChart, location.lat, location.lon, { house: system });
+          const p = reading.points.find((point) => point.id === id);
+          cache.set(utc, { utc, location, house: p.house, topic: houses[p.house] });
+        } else {
+          // Return instant survives an undefined horizon; do not invent a house/topic.
+          cache.set(utc, { utc, location, house: null, topic: null });
+        }
       }
       return cache.get(utc);
     };

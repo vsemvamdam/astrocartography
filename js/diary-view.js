@@ -171,7 +171,11 @@
   }
 
   function cycleLine(p, body) {
-    const date = new Intl.DateTimeFormat(t('ru-RU', 'en-GB'), { dateStyle: 'medium', timeZone: p.location.tz || 'UTC' }).format(p.utc);
+    let off = null;
+    if (p.location.tz) { try { off = window.ACG.tzOffsetMin(p.location.tz, p.utc); } catch { /* unknown zone: display UTC explicitly */ } }
+    const date = new Intl.DateTimeFormat(t('ru-RU', 'en-GB'), { dateStyle: 'medium', timeZone: 'UTC' }).format(p.utc + (off ?? 0) * 60000) + (off == null ? ' (UTC)' : '');
+    if (p.house == null) return t(`Возвращение ${date}, ${p.location.name}. В этой точке дома не определены.`,
+      `Return on ${date}, ${p.location.name}. Houses are undefined at this location.`);
     return t(`${body} в доме №${p.house} · ${titleOf(p.topic)}. Возвращение ${date}, ${p.location.name}.`,
       `${body} in house ${p.house}. ${titleOf(p.topic)}. Return on ${date}, ${p.location.name}.`);
   }
@@ -205,7 +209,9 @@
     if (!day) {
       $('diaryMessage').textContent = !window.Astronomy
         ? t('Не загрузилась астрономическая библиотека. Обновите страницу.', 'The astronomy library did not load. Refresh the page to try again.')
-        : error || (app.state.example
+        : error || (!app.chart && !app.state.example
+        ? t('Уточните дату, время и место рождения, чтобы построить прогноз.', 'Check your birth date, time and location to calculate the forecast.')
+        : app.state.example
         ? t('Откройте данные рождения, чтобы заполнить календарь и получить план на выбранную дату.', 'Enter your birth details to fill the calendar and see a plan for the selected date.')
         : forecast ? t('На эту дату прогноз ещё не рассчитывается: она раньше момента рождения.', 'This date is before the birth time.')
           : t('Рассчитываем карту…', 'Calculating the chart…'));
@@ -213,7 +219,7 @@
     }
 
     const { sun, moon, asc } = forecast.natal;
-    const second = [day.lunar.topic, day.solar.topic, houses[day.moonHouse]].find((topic) => topic !== day.focus);
+    const second = [day.lunar.topic, day.solar.topic, houses[day.moonHouse]].find((topic) => topic != null && topic !== day.focus);
     const rhythmCaution = day.rhythms.some((r) => r.crossing)
       ? t('Оставьте время на повторную проверку задач, в которых легко ошибиться в спешке.', 'Allow time to double-check tasks where rushing could cause errors.')
       : t('Если день уже расписан, перенесите одну необязательную задачу, прежде чем добавлять новую.', 'If the day is full, move one optional task before adding another.');
@@ -233,9 +239,9 @@
           `Transiting Moon in natal house ${day.moonHouse}. Theme: ${titleOf(houses[day.moonHouse]).toLowerCase()}.`)),
       ], 'natal:natal'),
       source('solar', t('Соляр', 'Solar return'), [make('p', cycleLine(day.solar, t('Солнце', 'Sun'))),
-        make('p', t('Тема года. ', 'Theme for the year. ') + actionOf(day.solar.topic, 1))], 'natal:solar'),
+        ...(day.solar.topic == null ? [] : [make('p', t('Тема года. ', 'Theme for the year. ') + actionOf(day.solar.topic, 1))])], 'natal:solar'),
       source('lunar', t('Лунар', 'Lunar return'), [make('p', cycleLine(day.lunar, t('Луна', 'Moon'))),
-        make('p', t('Тема текущего лунного цикла. ', 'Theme for the current lunar cycle. ') + actionOf(day.lunar.topic, 1))], 'natal:lunar'),
+        ...(day.lunar.topic == null ? [] : [make('p', t('Тема текущего лунного цикла. ', 'Theme for the current lunar cycle. ') + actionOf(day.lunar.topic, 1))])], 'natal:lunar'),
     ];
     sources.forEach((s, i) => { s.open = previousOpen[i] ?? i < 2; });
     $('diarySources').replaceChildren(...sources);
@@ -247,8 +253,8 @@
     currentDay = today();
     if (selected == null) selected = currentDay;
     first = firstOf(selected);
-    const hasProfile = !state.example;
-    const chart = app.chart;
+    const chart = app.chart, birthday = dayNumber(state.date);
+    const hasProfile = !state.example && Number.isFinite(birthday) && !!state.place && !!state.time;
     const key = hasProfile && chart
       ? JSON.stringify([first, chart.utcMs, state.date, state.place, state.natal?.house, state.solar?.place, state.lunar?.place, state.nodeMode])
       : '';
@@ -263,7 +269,7 @@
       }
     }
     $('diaryProfile').textContent = hasProfile
-      ? `${BIRTH.format(dayNumber(state.date) * DAY)}, ${state.time}, ${state.place.name}`
+      ? `${BIRTH.format(birthday * DAY)}, ${state.time}, ${state.place.name}`
       : t('Добавьте дату, время и место рождения для персонального прогноза.', 'Enter your date, time and place of birth to see a personal forecast.');
     $('diaryLayout').hidden = false;
     drawCalendar();

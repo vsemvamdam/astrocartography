@@ -79,11 +79,56 @@
   const fmtLat = (v) => `${dm(v)} ${v >= 0 ? 'с.ш.' : 'ю.ш.'}`;
   const fmtLon = (v) => { v = n180(v); return `${dm(v)} ${v >= 0 ? 'в.д.' : 'з.д.'}`; };
   const pointGlyph = (p) => p.angle ? `<span class="ang">${p.glyph}</span>` : isTxt(p.glyph) ? `<span class="gtx">${p.glyph}</span>` : g(p.glyph);
+  const places = new WeakMap();
+  function placeState(input) {
+    if (!input || typeof input !== 'object') return { place: null, pending: false };
+    if (places.has(input)) return places.get(input);
+    let place;
+    try { place = app.resolvePlace(input); } catch { place = null; }
+    if (!place || typeof place.then !== 'function') {
+      const known = { place, pending: false };
+      places.set(input, known);
+      return known;
+    }
+    const resolving = { place: null, pending: true };
+    places.set(input, resolving);
+    const settled = (value) => {
+      resolving.place = value;
+      resolving.pending = false;
+      update();
+    };
+    place.then(settled, () => settled(null));
+    return resolving;
+  }
+  const zoneFor = (place) => placeState(place).place?.tz;
+  function civilClock(date, time, place) {
+    const { place: resolved, pending } = placeState(place);
+    if (pending) return { status: 'pending' };
+    if (!resolved?.tz) return { status: 'unresolved' };
+    const [year, month, day] = date.split('-').map(Number);
+    const [hour, minute, second = 0] = time.split(':').map(Number);
+    return ACG.resolveLocalTime({ year, month, day, hour, minute, second, zone: resolved.tz, longitude: resolved.lon });
+  }
+  const clockError = (status) => ({
+    pending: 'Определяем часовой пояс…',
+    ambiguous: 'Это местное время повторилось при переводе часов. Выберите другое, однозначное время.',
+    gap: 'Такого местного времени не было из-за перевода часов. Проверьте дату и время.',
+    invalid: 'Проверьте дату и время.',
+    unresolved: 'Не удалось определить часовой пояс. Выберите место с известным часовым поясом.',
+  }[status] || 'Не удалось определить время UTC.');
+  const validAngles = (chart, place) => Number.isFinite(place?.lon) && Math.abs(place.lon) <= 180
+    && N.angleStatus(chart.gast + place.lon, chart.eps, place.lat).valid;
+  const ANGLE_ERROR = 'Для этих координат и времени Асцендент и дома не определены. Проверьте место.';
+  function zoneOffset(tz, ms) {
+    if (!tz) return null;
+    try { return ACG.tzOffsetMin(tz, ms); } catch { return null; }
+  }
   const localTime = (ms, tz) => {
-    const off = ACG.tzOffsetMin(tz || 'UTC', ms), d = new Date(ms + off * 60000);
-    return { text: `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}, ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`, off };
+    const off = zoneOffset(tz, ms), d = new Date(ms + (off ?? 0) * 60000);
+    const date = `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+    return { date, text: `${date}, ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`, off };
   };
-  const offText = (off) => { const sec = Math.round(Math.abs(off) * 60), ss = sec % 60; return `UTC${off < 0 ? '−' : '+'}${pad(Math.floor(sec / 3600))}:${pad(Math.floor(sec / 60) % 60)}${ss ? `:${pad(ss)}` : ''}`; };
+  const offText = (off) => { if (!Number.isFinite(off)) return 'UTC, местный пояс не определён'; const sec = Math.round(Math.abs(off) * 60), ss = sec % 60; return `UTC${off < 0 ? '−' : '+'}${pad(Math.floor(sec / 3600))}:${pad(Math.floor(sec / 60) % 60)}${ss ? `:${pad(ss)}` : ''}`; };
   function plural(n, one, few, many) { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; }
 
   /* --------------------------------- wheel -------------------------------- */
@@ -485,6 +530,7 @@
   /* ------------------------------ lunar return ----------------------------- */
   const DAY = 86400000;
   const WD = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
+  let lunarDateInput = null;
   function renderLunarCard() {
     const card = $('natLunarCard');
     card.hidden = opts().mode !== 'lunar' || !lunarInfo;
@@ -493,16 +539,16 @@
     const list = [F.lunarReturnUtc(moonLon, utc - 60000), utc];
     while (list.length < 14) list.push(F.nextLunarReturnUtc(moonLon, list[list.length - 1]));
     $('natLunarList').innerHTML = list.map((t) => {
-      const off = ACG.tzOffsetMin(place.tz || 'UTC', t), d = new Date(t + off * 60000);
-      return `<li><button type="button" data-t="${t}" aria-pressed="${t === utc}">${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}<small>${WD[d.getUTCDay()]}, ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}</small></button></li>`;
+      const off = zoneOffset(zoneFor(place), t), d = new Date(t + (off ?? 0) * 60000);
+      return `<li><button type="button" data-t="${t}" aria-pressed="${t === utc}">${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}<small>${WD[d.getUTCDay()]}, ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}${off == null ? ' UTC' : ''}</small></button></li>`;
     }).join('');
-    $('natLunarList').onclick = (e) => { const b = e.target.closest('button[data-t]'); if (b) { lunarOpts().at = +b.dataset.t + 3600000; changed(); } };
+    $('natLunarList').onclick = (e) => { const b = e.target.closest('button[data-t]'); if (b) { lunarDateInput = null; lunarOpts().at = +b.dataset.t + 3600000; changed(); } };
   }
   function syncLunarControls() {
     const lo = lunarOpts();
     if (document.activeElement !== $('lunPlace')) $('lunPlace').value = lo.place ? app.placeLabel(lo.place) : '';
     if (lunarInfo) {
-      const off = ACG.tzOffsetMin(lunarInfo.place.tz || 'UTC', lunarInfo.utc), d = new Date(lunarInfo.utc + off * 60000);
+      const off = zoneOffset(zoneFor(lunarInfo.place), lunarInfo.utc), d = new Date(lunarInfo.utc + (off ?? 0) * 60000);
       $('lunDate').value = `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
     }
     $('lunNow').setAttribute('aria-pressed', String(lo.at == null));
@@ -511,21 +557,21 @@
     const lo = () => lunarOpts();
     $('lunDate').addEventListener('change', (e) => {
       if (!e.target.value) return;
-      const [y, m, d] = e.target.value.split('-').map(Number), place = lo().place || app.state.place;
-      lo().at = ACG.localToUtc(y, m, d, 23, 59, place.tz || 'UTC').utc;   // the return in force on that day
+      lunarDateInput = e.target.value;
       changed();
     });
-    $('lunPrev').addEventListener('click', () => { if (lunarInfo) { lo().at = lunarInfo.utc - 60000; changed(); } });
-    $('lunNext').addEventListener('click', () => { if (lunarInfo) { lo().at = lunarInfo.next + 3600000; changed(); } });
-    $('lunNow').addEventListener('click', () => { lo().at = null; changed(); });
-    app.makePlaceSearch($('lunPlace'), $('lunSuggest'), () => lo().place, (p) => { lo().place = p; changed(); });
-    $('lunHome').addEventListener('click', () => { lo().place = null; changed(); });
+    $('lunPrev').addEventListener('click', () => { if (lunarInfo) { lunarDateInput = null; lo().at = lunarInfo.utc - 60000; changed(); } });
+    $('lunNext').addEventListener('click', () => { if (lunarInfo) { lunarDateInput = null; lo().at = lunarInfo.next + 3600000; changed(); } });
+    $('lunNow').addEventListener('click', () => { lunarDateInput = null; lo().at = null; changed(); });
+    app.makePlaceSearch($('lunPlace'), $('lunSuggest'), () => lo().place, (p) => { lunarDateInput = null; lo().place = p; changed(); });
+    $('lunHome').addEventListener('click', () => { lunarDateInput = null; lo().place = null; changed(); });
     $('lunHere').addEventListener('click', () => {
       if (!navigator.geolocation) { $('lunHereNote').textContent = 'Браузер не умеет определять место.'; return; }
       $('lunHereNote').textContent = 'Определяем место…';
       navigator.geolocation.getCurrentPosition((pos) => {
         const lat = pos.coords.latitude, lon = pos.coords.longitude, near = app.nearestCity(lat, lon);
-        lo().place = { name: near && near.km < 40 ? near.city.ru : `${lat.toFixed(2)}°, ${lon.toFixed(2)}°`, country: near ? near.city.c : '', lat, lon, tz: near ? near.city.tz : 'UTC' };
+        lunarDateInput = null;
+        lo().place = { name: near && near.km < 40 ? near.city.ru : `${lat.toFixed(2)}°, ${lon.toFixed(2)}°`, country: near && near.km < 40 ? near.city.c : '', lat, lon, tz: null, source: 'coordinates' };
         $('lunHereNote').textContent = '';
         changed();
       }, () => { $('lunHereNote').textContent = 'Не удалось определить место: разрешите доступ к геопозиции или выберите город.'; }, { timeout: 10000, maximumAge: 600000 });
@@ -688,7 +734,7 @@
       else if (I && o.mode === 'stars' && starInfo) { secs = I.natal(natal); title = `Расшифровка карты: ${starInfo.c.ru}`; sub = 'тексты обращены к владельцу карты — читайте их как его портрет'; }
       else if (I && K && o.mode === 'child' && childInfo) { secs = K.read(natal, childInfo.ctx); title = `Гороскоп ребёнка${childInfo.ctx.name ? `: ${childInfo.ctx.name}` : ''}`; sub = 'написано для родителей'; }
       else if (I && o.mode === 'solar' && solarInfo) { secs = I.solar(natal, natBase); title = `Расшифровка соляра ${solarInfo.year}`; sub = 'на год от дня рождения до дня рождения'; }
-      else if (I && o.mode === 'lunar' && lunarInfo) { secs = I.lunar(natal, natBase); title = 'Расшифровка лунара'; sub = `на месяц: ${localTime(lunarInfo.utc, lunarInfo.place.tz).text.replace(/, \d\d:\d\d$/, '')} — ${localTime(lunarInfo.next, lunarInfo.place.tz).text.replace(/, \d\d:\d\d$/, '')}`; }
+      else if (I && o.mode === 'lunar' && lunarInfo) { secs = I.lunar(natal, natBase); title = 'Расшифровка лунара'; sub = `на месяц: ${localTime(lunarInfo.utc, zoneFor(lunarInfo.place)).date} — ${localTime(lunarInfo.next, zoneFor(lunarInfo.place)).date}`; }
       else if (I && o.mode === 'synastry' && natB && outer) { secs = I.synastry(natBase, natB, cross, partnerName()); title = 'Расшифровка синастрии'; sub = `вы и ${partnerName()}`; }
       else if (I && o.mode === 'synastry' && natB) { secs = I.composite(natal); title = 'Расшифровка композита'; sub = 'отношения как отдельная карта'; }
     } catch (e) { secs = null; console.error(e); }
@@ -768,7 +814,7 @@
   const meets = (x, asp) => (asp === 0 ? `соединение с ${INS[x]}` : `${H.ASP[asp].ru} к ${H.DAT[x]}`);
   const ASP_NATURE = { 0: 'соединение — встреча напрямую', 60: 'секстиль — легко, при небольшом усилии', 120: 'трин — легко и естественно', 90: 'квадрат — через трудности и препятствия', 180: 'оппозиция — случится, но часто с сожалением' };
   const VERDICT = { yes: ['Да', 'good'], via: ['Да, через посредника', 'good'], maybe: ['Под вопросом', 'warn'], no: ['Скорее нет', 'bad'], look: ['Смотрите состояние планеты', 'warn'], past: ['Уже было', 'warn'] };
-  const whenText = (ms, tz) => localTime(ms, tz).text;
+  const whenText = (ms, tz) => { const lt = localTime(ms, tz); return lt.text + (lt.off == null ? ' UTC' : ''); };
   function inDays(ms, t0) {
     const h = (ms - t0) / 3600000;
     if (h < 48) return `${Math.max(1, Math.round(h))} ${plural(Math.max(1, Math.round(h)), 'час', 'часа', 'часов')}`;
@@ -802,7 +848,7 @@
     const card = $('natHoraryCard');
     card.hidden = opts().mode !== 'horary' || !horInfo;
     if (card.hidden) return;
-    const an = horInfo.an, tz = horInfo.place.tz, ho = horOpts();
+    const an = horInfo.an, tz = zoneFor(horInfo.place);
     const [label, cls] = VERDICT[an.verdict.v];
     $('horVerdict').innerHTML = `<div class="hv ${cls}"><b>${label}</b><span>${esc(an.verdict.t)}</span></div>`;
     $('horHouseNote').textContent = an.base === 1 ? `Дом вопроса: ${RN[an.qh]}` : `Дом вопроса: ${RN[an.qh]} (${RN[an.rel]} от ${RN[an.base]})`;
@@ -827,13 +873,18 @@
   }
   function horaryChart() {
     const ho = horOpts(), place = ho.place || app.state.place;
-    if (!ho.date || !ho.time) setHoraryNow(false);
-    const [y, m, d] = ho.date.split('-').map(Number), [hh, mi] = ho.time.split(':').map(Number);
-    const conv = ACG.localToUtc(y, m, d, hh, mi, place.tz || 'UTC');
+    if (!ho.date || !ho.time) {
+      const problem = setHoraryNow(false);
+      if (problem) return { error: problem };
+    }
+    const r = civilClock(ho.date, ho.time, place);
+    if (r.status !== 'ok') return { error: clockError(r.status) };
+    const conv = r.candidates[0];
     const key = [conv.utc, place.lat, place.lon, ho.base, ho.rel, app.state.nodeMode].join('|');
     if (horCache && horCache.key === key) return horCache.v;
     const chart = ACG.computeChart(conv.utc, { node: app.state.nodeMode });
     chart.bodies.forEach((b) => { if (b.id === 'Node') b.retro = b.speed < 0.005; });
+    if (!validAngles(chart, place)) return { error: ANGLE_ERROR };
     const nat = N.computeNatal(chart, place.lat, place.lon, { house: 'R', minor: false, points: (id) => HOR_POINTS.includes(id), anglesAspects: false });
     // Lot of Fortune as Lilly and Frawley take it in horary: ASC + Moon − Sun by day and by night
     const f = nat.points.find((p) => p.id === 'Fortune'), sun = nat.points.find((p) => p.id === 'Sun'), moon = nat.points.find((p) => p.id === 'Moon');
@@ -845,7 +896,14 @@
   // the question's moment: now, at the question's place
   function setHoraryNow(redraw) {
     const ho = horOpts(), place = ho.place || app.state.place, now = Date.now();
-    const loc = new Date(now + ACG.tzOffsetMin(place.tz || 'UTC', now) * 60000);
+    const offset = zoneOffset(zoneFor(place), now);
+    if (offset == null) {
+      const message = clockError(placeState(place).pending ? 'pending' : 'unresolved');
+      if (redraw) $('horHereNote').textContent = message;
+      return message;
+    }
+    $('horHereNote').textContent = '';
+    const loc = new Date(now + offset * 60000);
     ho.date = `${loc.getUTCFullYear()}-${pad(loc.getUTCMonth() + 1)}-${pad(loc.getUTCDate())}`;
     ho.time = `${pad(loc.getUTCHours())}:${pad(loc.getUTCMinutes())}`;
     if (redraw) { syncHoraryControls(); changed(); }
@@ -876,7 +934,7 @@
       $('horHereNote').textContent = 'Определяем место…';
       navigator.geolocation.getCurrentPosition((pos) => {
         const lat = pos.coords.latitude, lon = pos.coords.longitude, near = app.nearestCity(lat, lon);
-        ho().place = { name: near && near.km < 40 ? near.city.ru : `${lat.toFixed(2)}°, ${lon.toFixed(2)}°`, country: near ? near.city.c : '', lat, lon, tz: near ? near.city.tz : 'UTC' };
+        ho().place = { name: near && near.km < 40 ? near.city.ru : `${lat.toFixed(2)}°, ${lon.toFixed(2)}°`, country: near && near.km < 40 ? near.city.c : '', lat, lon, tz: null, source: 'coordinates' };
         $('horHereNote').textContent = '';
         syncHoraryControls(); changed();
       }, () => { $('horHereNote').textContent = 'Не удалось определить место: разрешите доступ к геопозиции или выберите город.'; }, { timeout: 10000, maximumAge: 600000 });
@@ -900,7 +958,7 @@
   }
   const glyphOf = (id) => { const b = BODY[String(id).replace(/^B:/, '')]; return b ? { glyph: b.glyph, color: b.color } : id === 'Lilith' ? { glyph: '⚸', color: '#B9A7D8' } : id === 'Fortune' ? { glyph: '⊗', color: '#B08A3E' } : null; };
   function pdfModel() {
-    const rd = readingNow();
+    const rd = natal ? readingNow() : null;
     if (!rd) return null;
     const item = (it) => {
       const g0 = it.asp ? { glyph: it.asp.glyph, color: it.asp.kind === 'soft' ? '#2E9E7A' : it.asp.kind === 'hard' ? '#D9483B' : '#8A7A55' } : (it.id === 'ASC' || it.id === 'MC') ? { glyph: it.id, color: '#B08A3E' } : glyphOf(it.mark != null ? it.mark : it.id);
@@ -927,7 +985,7 @@
   }
   async function downloadPdf() {
     const b = $('natPdf');
-    if (!window.AstroPDF || b.disabled) return;
+    if (!window.AstroPDF || b.disabled || b.hidden || !natal) return;
     const label = b.textContent;
     b.disabled = true; b.textContent = 'Готовим PDF…';
     try {
@@ -956,14 +1014,14 @@
       if (childInfo) {
         const { k, conv } = childInfo, [cy, cm, cd] = k.date.split('-').map(Number), u = new Date(conv.utc), age = K.ageText(k.date);
         title = `${k.name.trim() ? `${k.name.trim()} · ` : ''}${cd} ${MONTHS[cm - 1]} ${cy} · ${k.time || 'время неизвестно'} · ${k.place.name}`;
-        sub = [k.sex === 'f' ? 'девочка' : k.sex === 'm' ? 'мальчик' : '', age, fmtLat(k.place.lat), fmtLon(k.place.lon), k.time ? `UTC ${pad(u.getUTCHours())}:${pad(u.getUTCMinutes())} (${offText(conv.offset)})` : '', k.time ? `дома: ${sys.ru}` : ''].filter(Boolean).join(' · ');
+        sub = [k.sex === 'f' ? 'девочка' : k.sex === 'm' ? 'мальчик' : '', age, fmtLat(k.place.lat), fmtLon(k.place.lon), k.time ? `UTC ${pad(u.getUTCHours())}:${pad(u.getUTCMinutes())}:${pad(u.getUTCSeconds())} (${offText(conv.offset)})` : '', k.time ? `дома: ${sys.ru}` : ''].filter(Boolean).join(' · ');
       }
     } else if (mode === 'horary' && horInfo) {
-      const P = horInfo.place, lt = localTime(horInfo.utc, P.tz);
+      const P = horInfo.place, lt = localTime(horInfo.utc, zoneFor(P));
       title = horOpts().q ? `«${horOpts().q}»` : 'Хорарная карта';
       sub = `${lt.text} (${offText(lt.off)}) · ${P.name} · ${fmtLat(P.lat)} · ${fmtLon(P.lon)} · дома: Региомонтан`;
     } else if (mode === 'solar' && solarInfo) {
-      const P = solarInfo.place, lt = localTime(solarInfo.utc, P.tz), sp = pos(solarInfo.sunLon);
+      const P = solarInfo.place, lt = localTime(solarInfo.utc, zoneFor(P)), sp = pos(solarInfo.sunLon);
       title = `Соляр ${solarInfo.year} · ${P.name}`;
       sub = `Солнце возвращается в ${sp.text}${pad(sp.sec)}″ ${sp.name}: ${lt.text} (${offText(lt.off)}) · ${fmtLat(P.lat)} · ${fmtLon(P.lon)} · дома: ${sys.ru}`;
     } else if (mode === 'stars' && starInfo) {
@@ -971,16 +1029,16 @@
       title = `${c.ru} — ${c.who}`;
       sub = `${dateRu(c.d)}, ${c.t} (${c.lmt ? 'местное среднее время' : offText(c.off)}) · ${c.place} · ${fmtLat(c.lat)} · ${fmtLon(c.lon)} · дома: ${sys.ru}`;
     } else if (mode === 'lunar' && lunarInfo) {
-      const P = lunarInfo.place, lt = localTime(lunarInfo.utc, P.tz), mp = pos(lunarInfo.moonLon);
-      title = `Лунар ${lt.text.replace(/, \d\d:\d\d$/, '')} · ${P.name}`;
-      sub = `Луна возвращается в ${mp.text}${pad(mp.sec)}″ ${mp.name}: ${lt.text} (${offText(lt.off)}) · следующий лунар ${localTime(lunarInfo.next, P.tz).text} · ${fmtLat(P.lat)} · ${fmtLon(P.lon)} · дома: ${sys.ru}`;
+      const P = lunarInfo.place, lt = localTime(lunarInfo.utc, zoneFor(P)), mp = pos(lunarInfo.moonLon);
+      title = `Лунар ${lt.date} · ${P.name}`;
+      sub = `Луна возвращается в ${mp.text}${pad(mp.sec)}″ ${mp.name}: ${lt.text} (${offText(lt.off)}) · следующий лунар ${whenText(lunarInfo.next, zoneFor(P))} · ${fmtLat(P.lat)} · ${fmtLon(P.lon)} · дома: ${sys.ru}`;
     } else if (mode === 'synastry' && natB) {
       const P = app.state.partner;
       title = opts().syn === 'comp' ? `Композит · вы и ${partnerName()}` : `Синастрия · вы и ${partnerName()}`;
       sub = `Вы: ${birth} · ${partnerName()}: ${P.date.split('-').reverse().join('.')} · ${P.time} · ${P.place.name} · дома: ${sys.ru}${opts().syn === 'comp' ? ' · композит по средним точкам' : ''}`;
     } else {
       const P = st.place, conv = app.conv, u = new Date(conv.utc);
-      sub = `${fmtLat(P.lat)} · ${fmtLon(P.lon)} · UTC ${pad(u.getUTCHours())}:${pad(u.getUTCMinutes())} (${offText(conv.offset)}) · дома: ${sys.ru}`;
+      sub = `${fmtLat(P.lat)} · ${fmtLon(P.lon)} · UTC ${pad(u.getUTCHours())}:${pad(u.getUTCMinutes())}:${pad(u.getUTCSeconds())} (${offText(conv.offset)}) · дома: ${sys.ru}`;
     }
     $('natH').textContent = mode === 'child' ? 'Гороскоп ребёнка' : mode === 'solar' ? 'Соляр' : mode === 'lunar' ? 'Лунар' : mode === 'stars' ? 'Звёзды' : mode === 'synastry' ? 'Совместимость' : mode === 'horary' ? 'Хорар' : 'Натальная карта';
     $('natTitle').textContent = title;
@@ -1048,13 +1106,16 @@
   document.addEventListener('click', (e) => { if (e.target.closest('#natReadJump')) $('natReadCard').scrollIntoView({ behavior: 'smooth', block: 'start' }); });
 
   /* ---------------------------- the child's horoscope ---------------------- */
+  let childClockIssue = '';
   function childChart(natOpts, parent) {
     const k = K.current(app.state);
+    childClockIssue = '';
     if (!K.isReady(k)) return null;
-    const [y, m, d] = k.date.split('-').map(Number), [hh, mi] = (k.time || '12:00').split(':').map(Number);
-    let conv;
-    try { conv = ACG.localToUtc(y, m, d, hh, mi, k.place.tz || 'UTC', null, k.place.lon); } catch (e) { conv = ACG.localToUtc(y, m, d, hh, mi, 'UTC', 0); }
+    const r = civilClock(k.date, k.time || '12:00', k.place);
+    if (r.status !== 'ok') { childClockIssue = clockError(r.status); return null; }
+    const conv = r.candidates[0];
     const chart = ACG.computeChart(conv.utc, { node: app.state.nodeMode });
+    if (!validAngles(chart, k.place)) { childClockIssue = ANGLE_ERROR; return null; }
     chart.bodies.forEach((b) => { if (b.id === 'Node') b.retro = b.speed < 0.005; });
     const nat = N.computeNatal(chart, k.place.lat, k.place.lon, natOpts);
     return { k, conv, nat, ctx: { name: k.name.trim(), sex: k.sex, noTime: !k.time, birth: conv.utc, parent: app.state.example ? null : parent } };
@@ -1073,11 +1134,11 @@
     $('chDel').hidden = !(S.list.length > 1 || k.date || k.name);
     // a finished child's data folds away so the chart comes first; an unfinished one stays open
     $('chForm').classList.toggle('must', !K.isReady(k));
-    if (!K.isReady(k)) $('chForm').open = true;
+    if (!K.isReady(k) || childClockIssue) $('chForm').open = true;
     else if (childFormFor !== k.id) $('chForm').open = false;
     childFormFor = k.id;
     $('chIntro').hidden = !!childInfo;
-    $('chMsg').textContent = k.date && !K.isReady(k) ? (k.place ? 'Проверьте дату: она не может быть в будущем.' : 'Выберите место рождения из списка.') : '';
+    $('chMsg').textContent = childClockIssue || (k.date && !K.isReady(k) ? (k.place ? 'Проверьте дату: она не может быть в будущем.' : 'Выберите место рождения из списка.') : '');
     if (!childInfo) return;
     const s = K.summary(natal, childInfo.ctx), SG = ACG.SIGNS, age = K.ageText(k.date);
     const tile = (gl, color, label, value, note) => `<div class="ch-tile"><span class="ch-g" style="color:${color}">${gl}</span><small>${label}</small><b>${value}</b><i>${note}</i></div>`;
@@ -1112,9 +1173,29 @@
     const passed = now.getMonth() + 1 > m || (now.getMonth() + 1 === m && now.getDate() > d);
     return now.getFullYear() + (passed ? 1 : 0);
   }
+  function clearChart(message) {
+    natal = null; natBase = null; outer = null; cross = []; hl = null;
+    for (const id of ['natTitle', 'natSub']) $(id).textContent = '';
+    const names = { child: 'Гороскоп ребёнка', solar: 'Соляр', lunar: 'Лунар', stars: 'Звёзды', synastry: 'Совместимость', horary: 'Хорар', natal: 'Натальная карта' };
+    $('natH').textContent = names[opts().mode] || names.natal;
+    $('natNote').textContent = message;
+    $('natNote').hidden = !message;
+    for (const id of ['natReadJump', 'natPdf', 'natReadCard', 'natSolarCard', 'natLunarCard', 'natStarCard', 'natLikeCard', 'natHoraryCard', 'natChildHero', 'natChildCard']) $(id).hidden = true;
+    $('natalView').classList.add('nat-pending');
+  }
   function update() {
-    if (!app || !app.chart || $('natalView').hidden) return;
+    if (!app || $('natalView').hidden) return;
     const o = opts(), P = app.state.place;
+    if (!app.chart || !validAngles(app.chart, P)) {
+      const blocked = $('natBirthBlocked');
+      clearChart(blocked && !blocked.hidden ? '' : 'Сначала уточните дату, время и координаты рождения.');
+      return;
+    }
+    const partner = app.state.partner;
+    if (o.mode === 'synastry' && partner?.date && partner.time && partner.place && !app.partnerChart) {
+      clearChart($('pStatus').textContent || 'Проверьте время и место рождения партнёра.');
+      return;
+    }
     const natOpts = { house: o.house, minor: o.minor, points: visible, anglesAspects: o.angles };
     outer = null; cross = []; solarInfo = null; lunarInfo = null; starInfo = null; natB = null; horInfo = null; likes = null; childInfo = null;
     // the lunar return is read by Konstantin Daragan's method in Placidus houses, the natal chart too
@@ -1128,6 +1209,7 @@
     }
     if (o.mode === 'horary' && H) {
       horInfo = horaryChart();
+      if (horInfo.error) { clearChart(horInfo.error); return; }
       natal = horInfo.nat;
     } else if (o.mode === 'child' && K) {
       childInfo = childChart(natOpts, natA);
@@ -1138,6 +1220,7 @@
       const utc = F.solarReturnUtc(app.chart.utcMs, sunLon, year);
       const chart = ACG.computeChart(utc, { node: app.state.nodeMode });
       chart.bodies.forEach((b) => { if (b.id === 'Node') b.retro = b.speed < 0.005; });
+      if (!validAngles(chart, place)) { clearChart(ANGLE_ERROR); return; }
       natal = N.computeNatal(chart, place.lat, place.lon, natOpts);
       solarInfo = { year, utc, place, chart, sunLon, score: F.scoreSolarPlace(chart, place.lat, place.lon, o.house) };
       $('solYear').placeholder = String(year);
@@ -1145,19 +1228,29 @@
       const so = starsOpts(), c = (so.id && CL.byId(so.id)) || likes[0].c;
       const chart = ACG.computeChart(c.utc, { node: app.state.nodeMode });
       chart.bodies.forEach((b) => { if (b.id === 'Node') b.retro = b.speed < 0.005; });
+      if (!validAngles(chart, c)) { clearChart(ANGLE_ERROR); return; }
       natal = N.computeNatal(chart, c.lat, c.lon, natOpts);
       starInfo = { c, like: likes.find((x) => x.c === c) };
     } else if (o.mode === 'lunar') {
       const lo = lunarOpts(), place = lo.place || P;
+      if (lunarDateInput) {
+        const r = civilClock(lunarDateInput, '23:59', place);
+        if (r.status !== 'ok') { clearChart(clockError(r.status)); return; }
+        lo.at = r.candidates[0].utc; // the return in force on that local day
+        lunarDateInput = null;
+        app.save();
+      }
       const moonLon = app.chart.bodies.find((b) => b.id === 'Moon').elon;
       const utc = F.lunarReturnUtc(moonLon, lo.at == null ? Date.now() : lo.at);
       const chart = ACG.computeChart(utc, { node: app.state.nodeMode });
       chart.bodies.forEach((b) => { if (b.id === 'Node') b.retro = b.speed < 0.005; });
+      if (!validAngles(chart, place)) { clearChart(ANGLE_ERROR); return; }
       natal = N.computeNatal(chart, place.lat, place.lon, natOpts);
       lunarInfo = { utc, next: F.nextLunarReturnUtc(moonLon, utc), place, chart, moonLon };
       syncLunarControls();
     } else if (o.mode === 'synastry' && app.partnerChart) {
       const PB = app.state.partner.place;
+      if (!validAngles(app.partnerChart, PB)) { clearChart(ANGLE_ERROR); return; }
       natB = N.computeNatal(app.partnerChart, PB.lat, PB.lon, natOpts);
       if (o.syn === 'comp') natal = F.composite(natA, natB, o.house, { points: visible, minor: o.minor, angles: o.angles });
       else {
@@ -1167,6 +1260,7 @@
         cross = F.crossAspects(A, B);
       }
     }
+    if (!natal) { clearChart(ANGLE_ERROR); return; }
     if (hl && !natal.points.some((p) => p.id === hl) && !(outer && outer.some((p) => p.id === hl))) hl = null;
     $('natBalanceCard').hidden = !!outer || o.mode === 'horary';
     $('natalView').classList.toggle('child-empty', o.mode === 'child' && !childInfo);

@@ -11,9 +11,36 @@
   const atan2 = (y, x) => Math.atan2(y, x) * R2D;
 
   /* -------------------------------- angles -------------------------------- */
-  // Ascendant for a given sidereal angle (RAMC) and pole height.
-  const ascFor = (ramc, pole, eps) => n360(atan2(cos(ramc), -(sin(ramc) * cos(eps) + tan(pole) * sin(eps))));
+  // Intersection of the horizon and ecliptic, in the ecliptic plane.
+  // Multiplying the historical tan(latitude) formula by cos(latitude)
+  // avoids overflow and cancellation near the geographic poles.
+  const intersection = (ramc, phi, eps) => {
+    const cp = cos(phi), sp = sin(phi), sr = sin(ramc), cr = cos(ramc), ce = cos(eps), se = sin(eps);
+    return { x: -(sr * cp * ce + sp * se), y: cr * cp, rise: cp * ce + sr * sp * se };
+  };
+  const ascFor = (ramc, pole, eps) => {
+    const { x, y } = intersection(ramc, pole, eps);
+    return n360(atan2(y, x));
+  };
   const mcFor = (ramc, eps) => n360(atan2(sin(ramc), cos(ramc) * cos(eps)));
+  const ANGLE_EPS = 64 * Number.EPSILON;
+  // A finite intersection need not be rising: at a polar grazing instant
+  // both intersections are tangential. No zodiac value is asserted then.
+  function angleStatus(ramc, eps, phi) {
+    const fail = (reason) => ({ valid: false, reason, asc: null, mc: null, flip: false, polar: false });
+    if (![ramc, eps, phi].every(Number.isFinite) || eps <= 0 || eps >= 90 || Math.abs(phi) > 90) return fail('invalid-coordinates');
+    if (Math.abs(phi) === 90) return fail('geographic-pole');
+    ramc = n360(ramc);
+    const { x, y, rise } = intersection(ramc, phi, eps);
+    const norm = Math.hypot(x, y);
+    if (norm <= ANGLE_EPS) return fail('coincident-horizon');
+    if (Math.abs(rise / norm) <= ANGLE_EPS) return fail('grazing-horizon');
+    const flip = rise < 0;
+    return {
+      valid: true, reason: null, asc: n360(atan2(y, x) + (flip ? 180 : 0)),
+      mc: mcFor(ramc, eps), flip, polar: Math.abs(phi) >= 90 - eps,
+    };
+  }
   const lonFromRa = (ra, eps) => n360(atan2(sin(ra), cos(ra) * cos(eps)));     // ecliptic point (β = 0) with this RA
   const decOf = (lam, eps) => asin(sin(eps) * sin(lam));
   // ascensional difference; null where the point is circumpolar
@@ -48,13 +75,10 @@
   }
 
   function computeHouses(sys, ramc, eps, phi) {
-    const polar = Math.abs(phi) >= 90 - eps;
-    let asc = ascFor(ramc, phi, eps);
-    const mc = mcFor(ramc, eps);
-    // Beyond the polar circle the formula sometimes gives the setting point of the ecliptic. The Ascendant is the
-    // rising one, on the eastern horizon; it is the setting point exactly when it falls behind the MC (Swiss Ephemeris rule).
-    const flip = polar && n180(asc - mc) < 0;
-    if (flip) asc = n360(asc + 180);
+    const angles = angleStatus(ramc, eps, phi);
+    if (!angles.valid) return { ...angles, cusps: null, used: null, note: 'Для этих координат и времени Асцендент и дома не определены.' };
+    const { polar, flip, asc, mc } = angles;
+    ramc = n360(ramc);
     const c = new Array(13);
     c[1] = asc; c[10] = mc;
     let used = sys, note = '';
@@ -99,7 +123,7 @@
       c[4] = n360(c[10] + 180); c[5] = n360(c[11] + 180); c[6] = n360(c[12] + 180);
       c[7] = n360(c[1] + 180); c[8] = n360(c[2] + 180); c[9] = n360(c[3] + 180);
     }
-    return { cusps: c, asc, mc, used, note };
+    return { valid: true, reason: null, cusps: c, asc, mc, used, note };
   }
 
   const houseOf = (lam, cusps) => {
@@ -188,8 +212,10 @@
     opts = opts || {};
     const time = A.MakeTime(new Date(chart.utcMs));
     const eps = chart.eps;
+    if (!Number.isFinite(lon) || Math.abs(lon) > 180) throw new RangeError('Natal longitude must be within ±180°');
     const ramc = n360(chart.gast + lon);
     const H = computeHouses(opts.house || 'P', ramc, eps, lat);
+    if (!H.valid) throw new RangeError(`Natal angles unavailable: ${H.reason}`);
     const pts = [];
     const add = (p) => { p.sign = Math.floor(n360(p.lon) / 30); p.house = houseOf(p.lon, H.cusps); pts.push(p); return p; };
     for (const b of chart.bodies) {
@@ -220,5 +246,5 @@
     return { ...H, ramc, eps, lat, lon, points: pts, angles, aspects, isDay: sunAbove, elements: el, crosses: cr, rulers: RULERS };
   }
 
-  root.NATAL = { HOUSE_SYSTEMS, ASPECTS, RULERS, EXALT, computeNatal, computeHouses, computeAspects, houseOf, ascFor, mcFor, dignity, lilithLon };
+  root.NATAL = { HOUSE_SYSTEMS, ASPECTS, RULERS, EXALT, computeNatal, computeHouses, computeAspects, houseOf, angleStatus, ascFor, mcFor, dignity, lilithLon };
 })(typeof window !== 'undefined' ? window : globalThis);
