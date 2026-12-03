@@ -1072,6 +1072,11 @@
   function initControls() {
     initZoom();   // before the wheel's click handler: a drag's closing click is swallowed first
     $('natPdf').addEventListener('click', downloadPdf);
+    $('natSave').addEventListener('click', () => {
+      if ($('natSave').hidden || !canSaveNatal()) return;
+      $('natSaveStatus').textContent = window.Account?.openQuickSave()
+        ? '' : 'Сохранение сейчас недоступно. Карта осталась на экране.';
+    });
     $('natPdf').addEventListener('pointerenter', () => window.AstroPDF && window.AstroPDF.preload(), { once: true });
     const o = opts();
     const sel = $('natHouse');
@@ -1173,6 +1178,9 @@
     const passed = now.getMonth() + 1 > m || (now.getMonth() + 1 === m && now.getDate() > d);
     return now.getFullYear() + (passed ? 1 : 0);
   }
+  function canSaveNatal() {
+    return opts().mode === 'natal' && !app.state.example && !!(natal && app.chart && app.conv);
+  }
   function clearChart(message) {
     natal = null; natBase = null; outer = null; cross = []; hl = null;
     for (const id of ['natTitle', 'natSub']) $(id).textContent = '';
@@ -1180,7 +1188,8 @@
     $('natH').textContent = names[opts().mode] || names.natal;
     $('natNote').textContent = message;
     $('natNote').hidden = !message;
-    for (const id of ['natReadJump', 'natPdf', 'natReadCard', 'natSolarCard', 'natLunarCard', 'natStarCard', 'natLikeCard', 'natHoraryCard', 'natChildHero', 'natChildCard']) $(id).hidden = true;
+    for (const id of ['natReadJump', 'natPdf', 'natSave', 'natReadCard', 'natSolarCard', 'natLunarCard', 'natStarCard', 'natLikeCard', 'natHoraryCard', 'natChildHero', 'natChildCard']) $(id).hidden = true;
+    $('natSaveStatus').textContent = '';
     $('natalView').classList.add('nat-pending');
   }
   function update() {
@@ -1266,6 +1275,8 @@
     $('natalView').classList.toggle('child-empty', o.mode === 'child' && !childInfo);
     if (K) renderChild();
     renderHead(); renderWheel(); renderPlanets(); renderHouses(); renderAspects(); if (!outer) renderBalance(); renderSolarCard(); renderLunarCard(); renderStarsCtl(); renderStarCard(); renderLikeCard(); renderHoraryCard(); renderReading();
+    $('natSave').hidden = !canSaveNatal();
+    if ($('natSave').hidden) $('natSaveStatus').textContent = '';
     $('natalView').classList.remove('nat-pending');
   }
 
