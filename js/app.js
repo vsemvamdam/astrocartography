@@ -1210,6 +1210,13 @@
   function resolveBirth(d) {
     const p = d.place;
     if (!p || !Number.isFinite(p.lat) || !Number.isFinite(p.lon) || Math.abs(p.lat) > 90 || Math.abs(p.lon) > 180) return publicError('coordinates', p);
+    if (Number.isInteger(d.offsetSeconds) && needsPolygon(p)) {
+      // An explicit offset (including zero) is independent of the polygon network.
+      // Keep a previously resolved label, but never turn an old nearby-city guess into one.
+      const cached = coordinateZones.get(`${p.lat},${p.lon}`);
+      const tz = typeof cached === 'string' || cached === null ? cached : (p.source === 'coordinates' ? p.tz : null);
+      return resolveKnownBirth(d, { ...p, tz: tz || null, source: 'coordinates' });
+    }
     const place = resolvePlace(p);
     return place && typeof place.then === 'function' ? place.then((resolved) => resolveKnownBirth(d, resolved)) : resolveKnownBirth(d, place);
   }

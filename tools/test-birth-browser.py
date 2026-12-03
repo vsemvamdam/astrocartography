@@ -80,6 +80,10 @@ with sync_playwright() as pw:
     result(page)
     expect(page.locator('#ascZone')).to_contain_text('Europe/Lisbon')
     expect(page.locator('#ascUtc')).to_contain_text('11:00:17')
+    coords(page, '2026-06-21', '12:00', 38.881, -7.162, seconds=17, manual='+02:00:00')
+    result(page)
+    expect(page.locator('#ascZone')).to_contain_text('Europe/Lisbon')
+    expect(page.locator('#ascUtc')).to_contain_text('10:00:17')
     coords(page, '1880-06-04', '12:00', 27.7, 85.32, seconds=20, manual='+05:41:16')
     result(page)
     expect(page.locator('#ascUtc')).to_contain_text('06:19:04')
@@ -121,4 +125,27 @@ with sync_playwright() as pw:
     assert page.evaluate('ACG_APP.partnerConv.offsetSeconds') == 3600
     print('PASS compatibility fails closed and supports manual offset')
     assert not errors, errors
+    # Fresh context, no polygon cache: leave the automatic fetch in flight.
+    cold_context = browser.new_context(timezone_id='Pacific/Honolulu')
+    cold_context.route('**/*', lambda route: route.continue_() if route.request.url.startswith(BASE + '/') else route.abort())
+    held = []
+    cold_context.route('**/assets/tz-polygons-*/**', lambda route: held.append(route))
+    cold = cold_context.new_page()
+    open_page(cold, '/ascendent/')
+    with cold.expect_request(lambda request: '/assets/tz-polygons-' in request.url, timeout=4000):
+        coords(cold, '2024-01-14', '03:29', 51.5, 0)
+    expect(cold.locator('#ascChoice')).to_be_hidden()
+    expect(cold.locator('#ascResult')).to_be_hidden()
+    coords(cold, '2024-01-14', '03:29', 51.5, 0, manual='+00:00:00')
+    expect(cold.locator('#ascResult')).to_be_visible(timeout=3500)
+    expect(cold.locator('#ascUtc')).to_contain_text('03:29:00')
+    assert cold.evaluate('ACG_APP.conv.offsetSeconds') == 0
+    coords(cold, '1880-06-04', '12:00', 51.5, 0, seconds=20, manual='+05:41:16')
+    expect(cold.locator('#ascResult')).to_be_visible(timeout=3500)
+    expect(cold.locator('#ascUtc')).to_contain_text('06:19:04')
+    assert len(held) == 1, 'Manual calculation must not initiate or await polygon requests'
+    for route in held:
+        route.abort()
+    cold_context.close()
+    print('PASS explicit zero and seconds work while a polygon request is stalled')
     browser.close()
