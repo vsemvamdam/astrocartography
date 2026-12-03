@@ -43,8 +43,8 @@
     'друзья, покровители, надежды', 'уединение, скрытые дела, усталость и восстановление'];
   const ptName = (p) => (p.angle ? `<span class="ang">${p.glyph}</span> ${p.ru}` : bodyName(p.id));
   const MONTHS_NOM = ['янв', 'фев', 'мар', 'апр', 'май', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
-  const monthYear = (ms, tz) => { const d = new Date(ms + ACG.tzOffsetMin(tz || 'UTC', ms) * 60000); return `${MONTHS_NOM[d.getUTCMonth()]} ${d.getUTCFullYear()}`; };
-  const dayMonth = (ms, tz, year) => { const d = new Date(ms + ACG.tzOffsetMin(tz || 'UTC', ms) * 60000); return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}${year ? ` ${d.getUTCFullYear()}` : ''}`; };
+  const monthYear = (ms, tz) => { const d = new Date(ms + ACG.tzOffsetMin(tz, ms) * 60000); return `${MONTHS_NOM[d.getUTCMonth()]} ${d.getUTCFullYear()}`; };
+  const dayMonth = (ms, tz, year) => { const d = new Date(ms + ACG.tzOffsetMin(tz, ms) * 60000); return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}${year ? ` ${d.getUTCFullYear()}` : ''}`; };
   const transitPoints = (nat) => nat.points.filter((p) => p.planet).concat(nat.angles);
 
   let app = null;
@@ -55,12 +55,29 @@
     return o;
   }
   const place = () => opts().place || app.state.place;
+  const checkedPlaces = new WeakMap();
+  let activeDatePlace = null;
+  function clockPlace(p) {
+    if (!p) return { place: null, pending: false };
+    if (checkedPlaces.has(p)) return checkedPlaces.get(p);
+    const resolved = app.resolvePlace(p);
+    if (!resolved || typeof resolved.then !== 'function') {
+      const known = { place: resolved, pending: false };
+      checkedPlaces.set(p, known);
+      return known;
+    }
+    const progress = { place: null, pending: true };
+    checkedPlaces.set(p, progress);
+    const done = (found) => { progress.place = found; progress.pending = false; update(); };
+    resolved.then(done, () => done(null));
+    return progress;
+  }
   const dateParts = () => { const [y, m, d] = (opts().date || todayISO()).split('-').map(Number); return { y, m, d }; };
   const zpos = (lon) => { const z = ACG.formatZodiac(lon); return `<span class="pos">${z.deg}°${pad(z.min)}′</span> <span class="sg" title="${z.name}">${g(z.glyph)}</span> <span class="sgn">${z.name}</span>`; };
   const bodyG = (id) => `<span class="tg" style="color:${BODY[id].color}" title="${BODY[id].ru}">${g(BODY[id].glyph)}</span>`;
   const bodyName = (id) => `${bodyG(id)} ${BODY[id].ru}`;
   function tLocal(ms, tz, withDate) {
-    const off = ACG.tzOffsetMin(tz || 'UTC', ms), d = new Date(ms + off * 60000);
+    const off = ACG.tzOffsetMin(tz, ms), d = new Date(ms + off * 60000);
     const hm = `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
     return withDate ? `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}, ${WD[d.getUTCDay()]} ${hm}` : hm;
   }
@@ -71,7 +88,7 @@
 
   /* ------------------------------- the tools ------------------------------ */
   function renderHours() {
-    const { y, m, d } = dateParts(), P = place();
+    const { y, m, d } = dateParts(), P = activeDatePlace;
     const r = F.planetaryHours(y, m, d, P);
     if (r.polar) return `<p class="muted">В этот день Солнце в ${esc(P.name)} не восходит или не заходит, поэтому неравные часы не определены.</p>`;
     const now = Date.now();
@@ -85,7 +102,7 @@
   }
 
   function renderVoc() {
-    const { y, m, d } = dateParts(), P = place(), o = opts();
+    const { y, m, d } = dateParts(), P = activeDatePlace, o = opts();
     const from = ACG.localToUtc(y, m, d, 0, 0, P.tz).utc;
     const ids = o.classic ? ['Sun', 'Mercury', 'Venus', 'Mars', 'Jupiter', 'Saturn'] : ['Sun', 'Mercury', 'Venus', 'Mars', 'Jupiter', 'Saturn', 'Uranus', 'Neptune', 'Pluto'];
     const list = F.voidOfCourse(from, 14, ids);
@@ -117,7 +134,7 @@
     return { el, lit, name, waxing: el < 180 };
   }
   function renderLunar() {
-    const { y, m, d } = dateParts(), P = place();
+    const { y, m, d } = dateParts(), P = activeDatePlace;
     const today = !opts().date || opts().date === todayISO();
     const at = today ? Date.now() : ACG.localToUtc(y, m, d, 12, 0, P.tz).utc;
     const r = F.lunarDays(at, P);
@@ -214,7 +231,7 @@
 
   /* Annual profections, Hellenistic whole signs from the Ascendant (Demetra George, Chris Brennan) */
   function renderProf() {
-    const nat = natal(), birth = app.chart.utcMs, tz = app.state.place.tz, now = Date.now();
+    const nat = natal(), birth = app.chart.utcMs, tz = activeDatePlace.tz, now = Date.now();
     const pr = C.profections(nat, birth, now), cur = pr.cur, lord = cur.lord;
     const lp = nat.points.find((p) => p.id === lord);
     const inSign = nat.points.filter((p) => (p.planet || p.id === 'Node') && p.sign === cur.sign);
@@ -249,7 +266,7 @@
 
   /* Transit calendar: exact dates of the slow planets' aspects to the natal planets and angles (Robert Hand, "Planets in Transit") */
   function renderTransits() {
-    const o = opts(), nat = natal(), tz = app.state.place.tz, now = Date.now();
+    const o = opts(), nat = natal(), tz = activeDatePlace.tz, now = Date.now();
     const by = +app.state.date.slice(0, 4), cy = new Date().getFullYear();
     const yr = o.year && o.year >= by && o.year <= by + 100 ? o.year : Math.max(cy, by);
     const from = ACG.localToUtc(yr, 1, 1, 0, 0, tz).utc, to = ACG.localToUtc(yr + 1, 1, 1, 0, 0, tz).utc;
@@ -281,7 +298,7 @@
 
   /* Life cycles: returns, squares and oppositions of the slow planets to themselves (Liz Greene's Saturn, Robert Hand) */
   function renderCycles() {
-    const nat = natal(), birth = app.chart.utcMs, tz = app.state.place.tz, now = Date.now();
+    const nat = natal(), birth = app.chart.utcMs, tz = activeDatePlace.tz, now = Date.now();
     const pts = nat.points.filter((p) => p.planet || p.id === 'Chiron' || p.id === 'Node');
     const list = C.lifeCycles(pts, birth, 90);
     const next = list.find((x) => x.last >= now);
@@ -831,7 +848,7 @@
   }
 
   function update() {
-    if (!app || !app.chart || $('toolsView').hidden) return;
+    if (!app || $('toolsView').hidden) return;
     const o = opts(), tool = TOOLS.find((t) => t.id === o.tool) || TOOLS[0];
     $('toolList').querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.t === tool.id)));
     const nav = $('toolList'), on = nav.querySelector('[aria-pressed="true"]');
@@ -845,6 +862,23 @@
     const st = app.state, [y, m, d] = st.date.split('-').map(Number);
     $('toolTitle').textContent = tool.ru;
     if (window.ROUTES && ROUTES.sync) ROUTES.sync();   // each tool has its own address (/lunnye-dni/, /efemeridy/ …)
+    if (!app.chart) {
+      $('toolSub').textContent = '';
+      $('toolOut').innerHTML = '<p class="status">Сначала уточните дату, время и координаты рождения.</p>';
+      return;
+    }
+    activeDatePlace = null;
+    const needsDateZone = ['hours', 'voc', 'lunar'].includes(tool.id);
+    if (needsDateZone || ['prof', 'transits', 'cycles'].includes(tool.id)) {
+      const clock = clockPlace(needsDateZone ? place() : st.place);
+      if (!clock.place?.tz || !ACG.isTimeZone(clock.place.tz)) {
+        $('toolSub').textContent = '';
+        $('toolOut').textContent = clock.pending ? 'Определяем часовой пояс…'
+          : 'Местный часовой пояс не определён. Выберите место с известным часовым поясом.';
+        return;
+      }
+      activeDatePlace = clock.place;
+    }
     const live = st.example && ['natal', 'birth', 'bio'].includes(tool.kind) ? '. Сейчас взят текущий момент — введите свои данные рождения во вкладке «Натал».' : '';
     $('toolSub').textContent = (tool.kind === 'natal' ? `По натальной карте: ${d} ${MONTHS[m - 1]} ${y}, ${st.time}, ${st.place.name}`
       : tool.kind === 'birth' ? `По дате рождения: ${d} ${MONTHS[m - 1]} ${y}`

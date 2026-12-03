@@ -45,62 +45,138 @@
   const norm360 = (x) => ((x % 360) + 360) % 360;
   const norm180 = (x) => { const y = norm360(x); return y > 180 ? y - 360 : y; };
 
-  /* ---------- time zones (IANA history from the browser's tzdb) ---------- */
-  // js/tz-history.js, when loaded: the history before 1970 that browsers lack (zones merged by IANA, kept in
-  // "backzone") and the years each zone was still on a mean time
+  /* ---------- civil time: pinned IANA transitions, including historical seconds ---------- */
+  // The browser loads tz-history.js ahead of the engine. Let CommonJS CLI tools load it as well;
+  // never use the browser/Node ICU version for civil-time interpretation.
+  if (!root.TZ_HISTORY && typeof module === 'object' && module.exports && typeof require === 'function') {
+    require('./tz-history.js');
+  }
   const TZH = () => root.TZ_HISTORY;
-  function histOffsetSec(tz, sec) {
-    const H = TZH(), z = H && sec < H.until && H.hist[tz];
-    if (!z) return null;
-    let lo = 0, hi = z.length / 2 - 1;                  // the last period starting at or before sec; period 0 has no start
-    while (lo < hi) { const m = (lo + hi + 1) >> 1; if (z[2 * m] <= sec) lo = m; else hi = m - 1; }
-    return z[2 * lo + 1];
-  }
-  function inMeanTime(tz, sec) {
-    const H = TZH(), z = H && sec < H.until && H.mean[tz];
-    if (!z) return false;
-    for (let i = 0; i < z.length; i += 2) if ((z[i] == null || z[i] <= sec) && sec < z[i + 1]) return true;
-    return false;
-  }
-  const fmtCache = {};
-  function tzFormatter(tz) {
-    if (!fmtCache[tz]) {
-      fmtCache[tz] = new Intl.DateTimeFormat('en-US', {
-        timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit',
-        hour: '2-digit', minute: '2-digit', second: '2-digit', era: 'short',
-      });
+  const MAX_OFFSET_SECONDS = 86400;
+  const decodedSegments = new Map(), decodedZones = new Map();
+  function decodeSegment(tzdata, index, start) {
+    if (decodedSegments.has(index)) {
+      const byEpoch = decodedSegments.get(index);
+      if (byEpoch.has(start)) return byEpoch.get(start);
+    } else decodedSegments.set(index, new Map());
+    const bin = atob(tzdata.segments[index]), result = [];
+    let pos = 0, at = start;
+    const uint = () => {
+      let value = 0, factor = 1, n;
+      do {
+        n = bin.charCodeAt(pos++);
+        value += (n % 128) * factor;
+        factor *= 128;
+      } while (n >= 128 && pos < bin.length);
+      return value;
+    };
+    while (pos < bin.length) {
+      at += uint();
+      const raw = uint(), signAndMagnitude = Math.floor(raw / 2);
+      result.push([at, signAndMagnitude % 2 ? -(signAndMagnitude + 1) / 2 : signAndMagnitude / 2, raw % 2]);
     }
-    return fmtCache[tz];
+    decodedSegments.get(index).set(start, result);
+    return result;
   }
-  /** Offset of zone tz from UTC at instant utcMs, in minutes (east positive). */
-  function tzOffsetMin(tz, utcMs) {
-    const h = histOffsetSec(tz, Math.floor(utcMs / 1000));
-    if (h != null) return h / 60;
-    const parts = tzFormatter(tz).formatToParts(new Date(utcMs));
-    const g = (t) => { const p = parts.find((x) => x.type === t); return p ? p.value : '0'; };
-    let year = +g('year');
-    if (/^B/.test(g('era'))) year = 1 - year;
-    let hour = +g('hour'); if (hour === 24) hour = 0;
-    const asUtc = Date.UTC(year, +g('month') - 1, +g('day'), hour, +g('minute'), +g('second'));
-    const base = Math.floor(utcMs / 1000) * 1000;
-    return (asUtc - base) / 60000;                      // whole seconds: mean times have them (Moscow +2:30:17)
+  function timePeriods(zone) {
+    if (decodedZones.has(zone)) return decodedZones.get(zone);
+    const H = TZH();
+    if (!H || !H.zones || typeof zone !== 'string' || !Object.prototype.hasOwnProperty.call(H.zones, zone)) return null;
+    const [head, tail] = H.zones[zone];
+    const periods = decodeSegment(H, head, H.from).concat(decodeSegment(H, tail, H.split));
+    decodedZones.set(zone, periods);
+    return periods;
   }
-  /** Local wall-clock time in zone tz → UTC ms. offsetOverrideMin bypasses tzdb. lon (degrees east), when given,
-      replaces a mean time of the zone (the time of the city that names it) with the mean time of the place itself.
-      A wall time that happened twice (clocks put back) gives the first instant, ambiguous: true; one that never
-      happened (clocks put forward) is read with the offset before the change, gap: true — as Temporal does. */
-  function localToUtc(y, mo, d, hh, mi, tz, offsetOverrideMin, lon) {
-    const local = Date.UTC(y, mo - 1, d, hh, mi);
-    if (offsetOverrideMin != null) return { utc: local - offsetOverrideMin * 60000, offset: offsetOverrideMin, source: 'manual' };
-    if (lon != null && isFinite(lon)) {
-      const lmt = Math.round(norm180(lon) * 240) / 60;    // 4 minutes a degree, to the second
-      const utc = local - lmt * 60000;
-      if (inMeanTime(tz, Math.floor(utc / 1000))) return { utc, offset: lmt, source: 'lmt' };
+  function activePeriod(periods, sec) {
+    let a = 0, b = periods.length - 1;
+    while (a < b) {
+      const m = (a + b + 1) >> 1;
+      if (periods[m][0] <= sec) a = m;
+      else b = m - 1;
     }
-    const before = tzOffsetMin(tz, local - 86400000), after = tzOffsetMin(tz, local + 86400000);
-    const ok = [...new Set([before, after, tzOffsetMin(tz, local)])].filter((o) => tzOffsetMin(tz, local - o * 60000) === o).sort((a, b) => b - a);
-    if (!ok.length) return { utc: local - before * 60000, offset: before, source: 'tz', gap: true };
-    return { utc: local - ok[0] * 60000, offset: ok[0], source: 'tz', ambiguous: ok.length > 1 };
+    return a;
+  }
+  function timeZoneVersion() { return TZH()?.v || null; }
+  function isTimeZone(zone) {
+    const H = TZH();
+    return !!(H?.zones && typeof zone === 'string' && Object.prototype.hasOwnProperty.call(H.zones, zone));
+  }
+  /** Offset at an exact UTC instant, east positive, including historical seconds. */
+  function tzOffsetSeconds(zone, utcMs) {
+    const H = TZH(), periods = timePeriods(zone), sec = Math.floor(utcMs / 1000);
+    if (!periods) throw new RangeError('Unresolved IANA time zone: ' + zone);
+    if (!Number.isFinite(sec) || sec < H.from || sec >= H.until) throw new RangeError('UTC instant outside pinned tzdata');
+    return periods[activePeriod(periods, sec)][1];
+  }
+  function tzOffsetMin(zone, utcMs) { return tzOffsetSeconds(zone, utcMs) / 60; }
+
+  /** Resolve one wall-clock value. A gap has NO matching UTC instant and an overlap has all matches.
+      Offset overrides are exact integer seconds (east positive); optional longitude preserves coordinate
+      local mean time for specifically marked pre-standard periods, rather than altering standard offsets.
+      Gap options deliberately shift the wall time and never appear as candidates. */
+  function resolveLocalTime(input, options = {}) {
+    const { year, month, day, hour, minute, second = 0, zone, offsetSeconds, longitude } = input || {};
+    const minYear = options.internalBuffer ? 1799 : 1800, maxYear = options.internalBuffer ? 2101 : 2100;
+    const result = { status: 'invalid', zone: typeof zone === 'string' && zone ? zone : null, version: timeZoneVersion(), candidates: [] };
+    const fields = [year, month, day, hour, minute, second];
+    if (!fields.every(Number.isInteger) || year < minYear || year > maxYear ||
+        month < 1 || month > 12 || day < 1 || day > 31 || hour < 0 || hour > 23 ||
+        minute < 0 || minute > 59 || second < 0 || second > 59) {
+      return { ...result, reason: 'invalid_wall_time' };
+    }
+    const local = Date.UTC(year, month - 1, day, hour, minute, second) / 1000;
+    if (new Date(local * 1000).getUTCDate() !== day) return { ...result, reason: 'invalid_wall_time' };
+    const candidate = (sec, offsetSeconds, source) => ({ utc: sec * 1000, offsetSeconds, offset: offsetSeconds / 60, source });
+    if (offsetSeconds != null) {
+      if (!Number.isInteger(offsetSeconds) || Math.abs(offsetSeconds) > MAX_OFFSET_SECONDS) {
+        return { ...result, reason: 'invalid_manual_offset' };
+      }
+      return { ...result, status: 'ok', candidates: [candidate(local - offsetSeconds, offsetSeconds || 0, 'manual')] };
+    }
+    if (!TZH()?.zones) return { ...result, status: 'unresolved', reason: 'tzdata_unavailable' };
+    const periods = timePeriods(zone);
+    if (!periods) return { ...result, status: 'unresolved', reason: 'unknown_zone' };
+    const H = TZH();
+    // Exact UTC matches must lie within one maximum offset of the wall-clock timestamp.
+    const minUtc = local - MAX_OFFSET_SECONDS, maxUtc = local + MAX_OFFSET_SECONDS;
+    if (minUtc < H.from || maxUtc >= H.until) return { ...result, status: 'unresolved', reason: 'tzdata_out_of_range' };
+
+    const localMean = Number.isFinite(longitude) ? Math.round((longitude === 180 ? 180 : norm180(longitude)) * 240) : null;
+    const offsetOf = (p) => p[2] && localMean != null ? localMean : p[1];
+    const sourceOf = (p) => p[2] && localMean != null ? 'lmt' : 'tz';
+    const cand = [];
+    let gap = null;
+    const first = activePeriod(periods, minUtc), last = activePeriod(periods, maxUtc);
+    for (let i = first; i <= last; i++) {
+      const p = periods[i], end = periods[i + 1]?.[0] ?? H.until;
+      const offset = offsetOf(p), utc = local - offset;
+      if (p[0] <= utc && utc < end) cand.push(candidate(utc, offset, sourceOf(p)));
+      if (i <= first) continue;
+      const prev = periods[i - 1], before = offsetOf(prev), after = offset, at = p[0];
+      if (after > before && local >= at + before && local < at + after) {
+        const earlierUtc = local - after, laterUtc = local - before;
+        const earlierP = periods[activePeriod(periods, earlierUtc)], laterP = periods[activePeriod(periods, laterUtc)];
+        gap = { seconds: after - before, before, after,
+          earlier: { ...candidate(earlierUtc, offsetOf(earlierP), sourceOf(earlierP)), shiftSeconds: offsetOf(earlierP) - after },
+          later: { ...candidate(laterUtc, offsetOf(laterP), sourceOf(laterP)), shiftSeconds: offsetOf(laterP) - before } };
+      }
+    }
+    if (cand.length) return { ...result, status: cand.length === 1 ? 'ok' : 'ambiguous', candidates: cand.sort((a, b) => a.utc - b.utc) };
+    if (gap) return { ...result, status: 'gap', gap };
+    return { ...result, status: 'unresolved', reason: 'no_matching_period' };
+  }
+
+  /** Legacy compatible conversion for secondary date-boundary features (not the birth form).
+      Select first in an overlap, shift forward in a gap. Unknown zones NEVER fall back to UTC.
+      Existing minute-offset callers remain supported; seconds is optional. */
+  function localToUtc(y, mo, d, hh, mi, zone, offsetOverrideMin, longitude, second = 0) {
+    const offsetSeconds = offsetOverrideMin == null ? null : offsetOverrideMin * 60;
+    const r = resolveLocalTime({ year: y, month: mo, day: d, hour: hh, minute: mi, second, zone,
+      offsetSeconds: offsetSeconds == null ? null : (Math.abs(offsetSeconds - Math.round(offsetSeconds)) < 1e-8 ? Math.round(offsetSeconds) : NaN),
+      longitude }, { internalBuffer: true });
+    if (r.status === 'gap') return { ...r.gap.later, offsetSeconds: r.gap.before, offset: r.gap.before / 60, gap: true };
+    if (r.candidates.length) return { ...r.candidates[0], ...(r.candidates[0].source === 'manual' ? {} : { ambiguous: r.status === 'ambiguous' }) };
+    throw new RangeError('Cannot resolve local time: ' + (r.reason || r.status) + ' (' + zone + ')');
   }
 
   /* ---------------------------- ephemeris ---------------------------- */
@@ -414,7 +490,7 @@
 
   root.ACG = {
     BODIES, ANGLES, SIGNS, ASPECTS, LAT_LIMIT, norm180, norm360, eclToEq,
-    tzOffsetMin, localToUtc, computeChart, computeLines, linesNear, hav, formatZodiac,
+    tzOffsetMin, tzOffsetSeconds, localToUtc, resolveLocalTime, timeZoneVersion, isTimeZone, computeChart, computeLines, linesNear, hav, formatZodiac,
     computeAspectLines, computeParans, computeDynamic, distToMeridianKm, distToCurveKm,
     meanNodeLon, trueNodeLon, chironGeo, tableGeo,
   };

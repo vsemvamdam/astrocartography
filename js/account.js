@@ -191,7 +191,7 @@
       </div>`;
     } else {
       const cur = app.current(), p = app.state.partner;
-      const partnerReady = p && p.date && p.time && p.place;
+      const partnerReady = p && p.date && p.time && p.place && app.partnerChart;
       if (!saveName) saveName = 'Моя карта';
       h = head('Личный кабинет') + `<div class="acc-body">${noteHtml()}
         <div class="acc-who"><b>${esc(user ? user.displayName || user.email : '')}</b>${user && user.displayName ? `<small>${esc(user.email)}</small>` : ''}
@@ -200,7 +200,7 @@
           <div class="acc-links" style="margin-top:8px"><button type="button" class="link-btn" data-act="verified">Я подтвердил(а)</button><button type="button" class="link-btn" data-act="resend">Отправить ещё раз</button></div></div>` : ''}
         <section class="acc-sec"><h3>Сохранить текущую карту</h3>
           <p class="muted" style="margin-bottom:8px">${esc(ruDate(cur.date))}, ${esc(cur.time)}, ${esc(cur.place.name)}</p>
-          <form data-form="save" class="acc-save" novalidate><input class="inp" id="accSaveName" maxlength="60" value="${esc(saveName)}" aria-label="Название карты"><button type="submit" class="btn-line"${busy ? ' disabled' : ''}>Сохранить</button></form>
+          <form data-form="save" class="acc-save" novalidate><input class="inp" id="accSaveName" maxlength="60" value="${esc(saveName)}" aria-label="Название карты"><button type="submit" class="btn-line"${busy || !app.chart ? ' disabled' : ''}>Сохранить</button></form>
           ${partnerReady ? `<button type="button" class="link-btn" data-act="savePartner" style="margin-top:6px">Сохранить и карту партнёра${p.name ? ` (${esc(p.name)})` : ''}</button>` : ''}
         </section>
         <section class="acc-sec"><h3>Мои карты</h3><ul class="acc-list" id="accCharts"></ul></section>
@@ -275,7 +275,8 @@
     busy = false;
     render();
   }
-  const cleanPlace = (p) => ({ name: p.name || '', country: p.country || '', lat: +p.lat, lon: +p.lon, tz: p.tz || 'UTC' });
+  const cleanPlace = (p) => ({ name: p.name || '', country: p.country || '', lat: +p.lat, lon: +p.lon, tz: p.tz || null, ...(p.source ? { source: p.source } : {}) });
+  const savedTiming = (p) => ({ manualOffset: p.manualOffset == null ? null : p.manualOffset, ...(p.birthChoice ? { birthChoice: p.birthChoice } : {}) });
   async function act(a, id) {
     if (a === 'close') { dlg.close(); return; }
     if (['login', 'register', 'reset', 'password', 'profile', 'delete'].includes(a)) { screen = a; note = null; render(); return; }
@@ -287,16 +288,17 @@
       if (a === 'logout') { await auth.signOut(); screen = 'login'; note = { t: 'Вы вышли из аккаунта.', ok: true }; render(); }
       else if (a === 'resend') { await withContinue((s) => user.sendEmailVerification(s)); note = { t: `Письмо отправлено на ${user.email}.`, ok: true }; render(); }
       else if (a === 'verified') { await user.reload(); user = auth.currentUser; note = user.emailVerified ? { t: 'Почта подтверждена.', ok: true } : { t: 'Пока не видим подтверждения. Откройте ссылку из письма и попробуйте ещё раз.' }; renderButton(); render(); }
-      else if (a === 'open' && c) { app.loadChart({ date: c.date, time: c.time, place: c.place, manualOffset: c.manualOffset == null ? null : c.manualOffset }); dlg.close(); }
+      else if (a === 'open' && c) { app.loadChart({ date: c.date, time: c.time, place: c.place, ...savedTiming(c) }); dlg.close(); }
       else if (a === 'asPartner' && c) {
-        app.setPartner({ name: c.name, date: c.date, time: c.time, place: c.place, manualOffset: c.manualOffset == null ? null : c.manualOffset });
+        app.setPartner({ name: c.name, date: c.date, time: c.time, place: c.place, ...savedTiming(c) });
         app.state.natal = Object.assign({}, app.state.natal, { mode: 'synastry' }); app.save();
         dlg.close(); if (window.ROUTES && ROUTES.go) ROUTES.go('natal'); else location.hash = '#natal'; if (window.NatalView) NatalView.update();
       }
       else if (a === 'del' && c) { if (confirm(`Удалить карту «${c.name}»?`)) await chartsRef().doc(c.id).delete(); }
       else if (a === 'savePartner') {
         const p = app.state.partner;
-        await chartsRef().add({ name: p.name || 'Партнёр', date: p.date, time: p.time, place: cleanPlace(p.place), manualOffset: p.manualOffset == null ? null : p.manualOffset, createdAt: fb.firestore.FieldValue.serverTimestamp() });
+        if (!app.partnerChart) throw new Error('Сначала подтвердите время рождения партнёра.');
+        await chartsRef().add({ name: p.name || 'Партнёр', date: p.date, time: p.time, place: cleanPlace(p.place), ...savedTiming(p), createdAt: fb.firestore.FieldValue.serverTimestamp() });
         note = { t: 'Карта партнёра сохранена.', ok: true }; render();
       }
     } catch (e) { note = { t: errText(e) }; render(); }
@@ -344,7 +346,8 @@
         return;
       } else if (kind === 'save') {
         const cur = app.current();
-        await chartsRef().add({ name: v('accSaveName').slice(0, 60), date: cur.date, time: cur.time, place: cleanPlace(cur.place), manualOffset: cur.manualOffset == null ? null : cur.manualOffset, createdAt: fb.firestore.FieldValue.serverTimestamp() });
+        if (!app.chart) throw new Error('Сначала проверьте дату, место и время рождения.');
+        await chartsRef().add({ name: v('accSaveName').slice(0, 60), date: cur.date, time: cur.time, place: cleanPlace(cur.place), ...savedTiming(cur), createdAt: fb.firestore.FieldValue.serverTimestamp() });
         note = { t: 'Карта сохранена.', ok: true };
       }
     } catch (e) { note = { t: errText(e) }; }
@@ -372,7 +375,7 @@
       const sel = $('pSaved');
       if (sel) sel.addEventListener('change', () => {
         const c = charts.find((x) => x.id === sel.value);
-        if (c) app.setPartner({ name: c.name, date: c.date, time: c.time, place: c.place, manualOffset: c.manualOffset == null ? null : c.manualOffset });
+        if (c) app.setPartner({ name: c.name, date: c.date, time: c.time, place: c.place, ...savedTiming(c) });
         sel.value = '';
       });
       // restore the session in the background

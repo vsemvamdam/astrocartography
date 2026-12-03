@@ -576,6 +576,11 @@ select.inp { background-image: linear-gradient(45deg, transparent 50%, var(--mut
 .nat-pending .natal-head :is(.nt, .ns) { min-block-size: 1lh; }
 /* The empty plotting controls and tables become visible together with the calculated chart. */
 .nat-pending .natal-grid { visibility: hidden; }
+.birth-unresolved #natalView :is(.natal-grid, .natal-head .nt, .natal-head .ns, .nat-card, .rd-pdf, .rd-jump),
+.birth-unresolved #cityView :is(.city-grid, .city-map-card, .natal-head .nt, .natal-head .ns, .nat-card),
+.birth-unresolved #diaryLayout { display: none !important; }
+.birth-time-choices { display: grid; gap: .35rem; margin-block: .35rem; }
+.birth-time-choices[hidden] { display: none; }
 .nat-note { margin: 10px 0 0; padding: 8px 12px; border-radius: var(--r); border: 1px solid rgba(216,164,166,.3); background: rgba(216,164,166,.07); color: #E9D7B2; font-size: 13px; max-width: 70ch; }
 body[data-view="natal"][data-natmode="child"] section[aria-labelledby="hBirth"] { display: none; }
 #natalView.child-empty .natal-grid { display: none; }
@@ -956,7 +961,20 @@ body:is([data-natmode="natal"], [data-natmode="solar"], [data-natmode="lunar"]) 
 .ascendent .natal-inner { max-width: 760px; gap: 16px; }
 .asc-intro { color: var(--muted); margin: 8px 0 0; line-height: 1.55; }
 .asc-form { min-width: 0; border: 0; margin: 0; padding: 0; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.asc-place, .asc-submit { grid-column: 1 / -1; }
+.asc-place, .asc-submit, .asc-modes, .asc-error { grid-column: 1 / -1; }
+.asc-coords, .asc-modes { display: grid; gap: 10px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.asc-coords { margin-top: 6px; }
+.asc-modes[hidden], .asc-coords[hidden], .asc-place [hidden] { display: none; }
+.asc-choice { scroll-margin-top: 90px; }
+.asc-choice h2 { font-size: 19px; margin: 0; }
+.asc-choice-list { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr)); margin-top: 12px; }
+.asc-choice-list article { padding: 12px; border: 1px solid var(--stroke, #526078); border-radius: 12px; }
+.asc-choice-list article p { margin: 6px 0; overflow-wrap: anywhere; }
+.asc-choice-list .pill { min-height: 44px; margin-top: 6px; }
+.asc-details { overflow-wrap: anywhere; }
+.asc-details { display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr); gap: 4px 12px; margin: 12px 0 0; }
+.asc-details dt, .asc-details dd { margin: 0; }
+.asc-alert { color: var(--warn, #c17d15); }
 .asc-place .suggest { position: static; max-height: 190px; margin-top: 4px; }
 .asc-form .asc-submit { justify-self: start; min-height: 44px; padding-inline: 18px; background: var(--press); border-color: var(--press); color: var(--brass-ink); font-weight: 600; }
 .asc-form:disabled .asc-submit { opacity: .55; }
@@ -968,8 +986,7 @@ body:is([data-natmode="natal"], [data-natmode="solar"], [data-natmode="lunar"]) 
 .asc-meta { margin: 10px 0 0; color: var(--muted); font-size: 14px; line-height: 1.55; }
 .asc-next { display: inline-flex; align-items: center; min-height: 44px; margin-top: 6px; color: var(--press); }
 @media (min-width: 640px) {
-  .asc-form { grid-template-columns: minmax(0, 1fr) minmax(0, .85fr) minmax(0, 1.5fr); }
-  .asc-place { grid-column: auto; }
+  .asc-form { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, .72fr); }
 }
 @media (min-width: 900px) {
   body[data-view="ascendent"] .page-about { max-width: 696px; margin-inline: auto; }
@@ -2223,6 +2240,7 @@ body[data-view="doc"] .panel { display: none !important; }
       </div>
       <header class="natal-head">
         <h1 id="natH">Натальная карта</h1>
+        <p id="natBirthBlocked" class="status" role="status" hidden></p>
         <p class="nt" id="natTitle"></p>
         <p class="ns" id="natSub"></p>
         <p class="nat-note" id="natNote" hidden></p>
@@ -2320,23 +2338,46 @@ body[data-view="doc"] .panel { display: none !important; }
         <fieldset id="ascFields" class="form asc-form" disabled>
           <div class="field"><label for="ascDate">Дата рождения</label><input class="inp" id="ascDate" type="date" min="1800-01-01" max="2100-12-31" required></div>
           <div class="field"><label for="ascTime">Местное время</label><input class="inp" id="ascTime" type="time" required></div>
-          <div class="field asc-place"><label for="ascPlace">Место рождения</label>
-            <div class="place-box"><input class="inp" id="ascPlace" type="text" placeholder="Город, например Казань" spellcheck="false" autocapitalize="words" required><ul class="suggest" id="ascSuggest" role="listbox" hidden></ul></div>
+          <div class="field"><label for="ascSecond">Секунды (если известны)</label><input class="inp" id="ascSecond" type="number" inputmode="numeric" min="0" max="59" step="1" placeholder="00"></div>
+          <div class="field asc-place"><label for="ascPlaceMode">Место рождения</label>
+            <select class="inp" id="ascPlaceMode"><option value="city">Город</option><option value="coords">Точные координаты</option></select>
+            <div class="place-box" id="ascCityBox"><label for="ascPlace">Город рождения</label><input class="inp" id="ascPlace" type="text" placeholder="Город, например Казань" spellcheck="false" autocapitalize="words" required><ul class="suggest" id="ascSuggest" role="listbox" hidden></ul></div>
+            <div class="asc-coords" id="ascCoordBox" hidden>
+              <div class="field"><label for="ascLat">Широта (°)</label><input class="inp" id="ascLat" type="text" inputmode="decimal" placeholder="38,881" disabled></div>
+              <div class="field"><label for="ascLon">Долгота (°)</label><input class="inp" id="ascLon" type="text" inputmode="decimal" placeholder="−7,162" disabled></div>
+            </div>
           </div>
-          <button class="pill asc-submit" type="submit">Рассчитать</button>
-          <p class="status" id="ascError" role="alert" hidden></p>
+          <div class="asc-modes">
+            <div class="field"><label for="ascTzMode">Смещение от UTC</label>
+              <select class="inp" id="ascTzMode"><option value="auto">Автоматически</option><option value="manual">Вручную</option></select>
+            </div>
+            <div class="field" id="ascOffsetBox" hidden><label for="ascOffset">Ручное смещение</label><input class="inp" id="ascOffset" type="text" placeholder="+04:00:00" aria-describedby="ascOffsetHint" spellcheck="false" disabled><small id="ascOffsetHint">Знак, часы, минуты и, если нужны, секунды. Например +05:41:16.</small></div>
+          </div>
+          <button class="pill asc-submit" id="ascSubmit" type="submit">Рассчитать</button>
+          <p class="status asc-error" id="ascError" role="alert" hidden></p>
         </fieldset>
         <noscript><p class="asc-meta">Для расчёта включите JavaScript в браузере.</p></noscript>
       </form>
+      <section class="nat-card asc-choice" id="ascChoice" tabindex="-1" aria-labelledby="ascChoiceTitle" hidden>
+        <h2 id="ascChoiceTitle"></h2>
+        <p class="asc-meta" id="ascChoiceNote"></p>
+        <div class="asc-choice-list" id="ascChoices"></div>
+      </section>
       <div class="asc-result" id="ascResult" tabindex="-1" role="region" aria-label="Результат расчёта" hidden>
         <div class="asc-cards">
           <section class="nat-card"><h2>Асцендент</h2><strong class="asc-sign" id="ascSign"></strong><span class="asc-degree" id="ascDegree"></span></section>
           <section class="nat-card"><h2>Знак Луны</h2><strong class="asc-sign" id="ascMoonSign"></strong><span class="asc-degree" id="ascMoonDegree"></span></section>
         </div>
         <p class="asc-meta" id="ascZone"></p>
+        <dl class="asc-details asc-meta">
+          <dt>Координаты</dt><dd id="ascCoordinates"></dd>
+          <dt>Момент в UTC</dt><dd id="ascUtc"></dd>
+        </dl>
         <p class="asc-meta" id="ascZoneNote" hidden></p>
-        <a class="asc-next" href="/natalnaya-karta/">Открыть полную натальную карту →</a>
+        <p class="asc-meta asc-alert" id="ascBoundary" hidden></p>
+        <a class="asc-next" id="ascNatalLink" href="/natalnaya-karta/">Открыть полную натальную карту →</a>
       </div>
+      <p class="asc-meta">Границы часовых поясов: <a href="https://github.com/evansiroky/timezone-boundary-builder">Timezone Boundary Builder</a>, данные <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a> (<a href="https://opendatacommons.org/licenses/odbl/1-0/">ODbL</a>). <a href="https://github.com/vsemvamdam/astrocartography/tree/main/assets/tz-polygons-2026d">Файлы границ</a>.</p>
     </div>
   </section>
 
@@ -2359,6 +2400,7 @@ body[data-view="doc"] .panel { display: none !important; }
       </div>
       <header class="natal-head">
         <h1 id="cityH">Астрокартография города</h1>
+        <p id="cityBirthBlocked" class="status" role="status" hidden></p>
         <p class="nt" id="cityTitle"></p>
         <p class="ns" id="citySub"></p>
       </header>
@@ -2437,6 +2479,7 @@ body[data-view="doc"] .panel { display: none !important; }
     <div class="natal-inner diary-inner">
       <header class="diary-header">
         <div><h1 id="diaryTitle">Личный помощник</h1>
+        <p id="diaryBirthBlocked" class="status" role="status" hidden></p>
           <p data-diary-copy="intro">Астрологические подсказки для планов на каждый день.</p></div>
         <span class="diary-free" data-diary-copy="free">Бесплатный доступ</span>
       </header>
@@ -2496,7 +2539,7 @@ body[data-view="doc"] .panel { display: none !important; }
         </div>
         <div class="field">
           <label for="bTime">Местное время</label>
-          <input class="inp" type="time" id="bTime" required>
+          <input class="inp" type="time" id="bTime" step="1" required>
         </div>
         <div class="field wide">
           <label for="bPlace">Место рождения</label>
@@ -2522,7 +2565,9 @@ body[data-view="doc"] .panel { display: none !important; }
           <div class="tz-row"><span class="k">Всемирное время</span><span class="v strong" id="utcOut">—</span></div>
           <p class="tz-note" id="tzNote" hidden></p>
           <label class="chk"><input type="checkbox" id="manualTz"> Задать смещение вручную</label>
-          <select class="inp" id="manualOffset" hidden aria-label="Смещение от UTC"></select>
+          <input class="inp" id="manualOffset" hidden type="text" maxlength="9" spellcheck="false" placeholder="+05:45:00" aria-label="Смещение от UTC: знак, часы, минуты и секунды">
+          <div class="birth-time-choices" id="bTimeChoices" hidden></div>
+          <small>Границы: <a href="https://github.com/evansiroky/timezone-boundary-builder">Timezone Boundary Builder</a>, <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a> (<a href="https://opendatacommons.org/licenses/odbl/1-0/">ODbL</a>). <a href="https://github.com/vsemvamdam/astrocartography/tree/main/assets/tz-polygons-2026d">Файлы границ</a>.</small>
         </div>
         <p class="status" id="status" role="alert" hidden></p>
       </form>
@@ -2556,11 +2601,14 @@ body[data-view="doc"] .panel { display: none !important; }
         <div class="field wide" id="pSavedBox" hidden><label for="pSaved">Из сохранённых карт</label><select class="inp" id="pSaved"></select></div>
         <div class="field wide"><label for="pName">Имя</label><input class="inp" type="text" id="pName" aria-label="Имя партнёра" placeholder="Например, Маша" autocomplete="off" spellcheck="false" autocapitalize="words"></div>
         <div class="field"><label for="pDate">Дата</label><input class="inp" type="date" id="pDate" aria-label="Дата рождения партнёра" min="1800-01-01" max="2100-12-31"></div>
-        <div class="field"><label for="pTime">Местное время</label><input class="inp" type="time" id="pTime" aria-label="Местное время рождения партнёра"></div>
+        <div class="field"><label for="pTime">Местное время</label><input class="inp" type="time" id="pTime" step="1" aria-label="Местное время рождения партнёра"></div>
         <div class="field wide"><label for="pPlace">Место рождения</label>
           <div class="place-box"><input class="inp" type="text" id="pPlace" aria-label="Место рождения партнёра" placeholder="Город" spellcheck="false" autocapitalize="words"><ul class="suggest" id="pSuggest" role="listbox" hidden></ul></div>
         </div>
-        <p class="layer-hint wide-row" id="pStatus"></p>
+        <label class="chk wide-row"><input type="checkbox" id="pManualTz"> Задать смещение партнёра вручную</label>
+        <input class="inp wide-row" id="pManualOffset" hidden type="text" maxlength="9" spellcheck="false" placeholder="+05:45:00" aria-label="Смещение партнёра от UTC">
+        <div class="birth-time-choices wide-row" id="pTimeChoices" hidden></div>
+        <p class="layer-hint wide-row" id="pStatus" role="status"></p>
         <label class="chk for-map wide-row"><input type="checkbox" id="pLines"> Показать линии партнёра на карте (со знаком ²)</label>
       </div>
     </section>
@@ -2721,30 +2769,31 @@ addEventListener('DOMContentLoaded', function () {
 <script src="js/country-labels.js?v=20261104u"></script>
 <script src="js/chiron-data.js?v=20261107qa"></script>
 <script src="js/asteroids-data.js?v=20261107qa"></script>
-<script src="js/tz-history.js?v=20261107qa"></script>
-<script src="js/acg-core.js?v=20261107qa"></script>
+<script src="js/tz-history.js?v=20261203accuracy"></script>
+<script src="js/acg-core.js?v=20261203accuracy"></script>
 <script src="js/meanings.js?v=20261104u"></script>
-<script src="js/natal.js?v=20261107qa"></script>
-<script src="js/features.js?v=20261127diary"></script>
+<script src="js/natal.js?v=20261203accuracy"></script>
+<script src="js/features.js?v=20261203accuracy"></script>
 <script src="js/horary.js?v=20261107qa"></script>
 <script src="js/interpret.js?v=20261118plain"></script>
 <script src="js/celebs.js?v=20261104u"></script>
 <script src="js/pdf-export.js?v=20261118tg"></script>
 <script src="js/child.js?v=20261118b"></script>
-<script src="js/natal-view.js?v=20261127cls"></script>
-<script src="js/ascendent-view.js?v=20261127ascendent"></script>
+<script src="js/natal-view.js?v=20261203accuracy"></script>
+<script src="js/ascendent-view.js?v=20261203accuracy"></script>
 <script src="js/cycles.js?v=20261113psy2"></script>
-<script src="js/tools-view.js?v=20261127diary"></script>
-<script src="js/diary.js?v=20261127visuals"></script>
-<script src="js/diary-view.js?v=20261127visuals"></script>
-<script src="js/city-view.js?v=20261119pick"></script>
+<script src="js/tools-view.js?v=20261203accuracy"></script>
+<script src="js/diary.js?v=20261203accuracy"></script>
+<script src="js/diary-view.js?v=20261203accuracy"></script>
+<script src="js/city-view.js?v=20261203accuracy"></script>
 <script src="js/sport.js?v=20261107qa"></script>
 <script src="js/sport-view.js?v=20261107qa"></script>
 <script src="js/firebase-config.js?v=20261104u"></script>
-<script src="js/account.js?v=20261120del"></script>
+<script src="js/account.js?v=20261203accuracy"></script>
 <script src="js/home-view.js?v=20261127herointro"></script>
 <script src="js/page-texts.js?v=20261127ascendent"></script>
 <script src="js/pages.js?v=20261120docs"></script>
-<script src="js/app.js?v=20261127ascendent"></script>
+<script src="js/tz-polygons.js?v=20261203accuracy"></script>
+<script src="js/app.js?v=20261203accuracy"></script>
 </body>
 </html>

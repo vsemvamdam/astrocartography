@@ -229,12 +229,13 @@
   // When it lands in another town, the town follows, so the title and the reading stay true.
   function setHome(lat, lon, recenter, name) {
     const o = opts(), c = cityPlace();
+    if (!Number.isFinite(lat) || Math.abs(lat) > 90 || !Number.isFinite(lon)) return;
+    lon = n180(lon);
     o.home = { lat: +lat.toFixed(6), lon: +lon.toFixed(6) };
     o.homeName = name || null;
     if (ACG.hav(c.lat, c.lon, lat, lon) > 30) {
       const near = app.nearestCity(lat, lon);
-      o.place = near && near.km < 40 ? { name: near.city.ru, country: near.city.c, lat: near.city.lat, lon: near.city.lon, tz: near.city.tz }
-        : { name: `${num(lat, 2)}°, ${num(lon, 2)}°`, country: '', lat: o.home.lat, lon: o.home.lon, tz: near ? near.city.tz : 'UTC' };
+      o.place = { name: near && near.km < 40 ? near.city.ru : `${num(lat, 2)}°, ${num(lon, 2)}°`, country: near && near.km < 40 ? near.city.c : '', lat: o.home.lat, lon: o.home.lon };
       hlId = null;
     }
     if (map) map.closePopup();
@@ -346,7 +347,12 @@
   }
   const signText = (lon) => { const z = ACG.formatZodiac(lon); return `${g(z.glyph)} ${z.name} ${z.deg}°`; };
   function renderReloc() {
-    const { base, here, sys } = cityCharts(), c = cityPlace(), h0 = homePt();
+    const c = cityPlace(), h0 = homePt();
+    if (!N.angleStatus(app.chart.gast + h0.lon, app.chart.eps, h0.lat).valid) {
+      $('cityReloc').textContent = 'Для этой точки и момента Асцендент и дома не определены. Выберите другую точку отсчёта.';
+      return;
+    }
+    const { base, here, sys } = cityCharts();
     const same = Math.abs(h0.lat - app.state.place.lat) < 0.05 && Math.abs(n180(h0.lon - app.state.place.lon)) < 0.05;
     let ascText = '';
     try {
@@ -410,11 +416,20 @@
     $('cityBirth').disabled = !o.place;
   }
   function refresh(recenter) {
-    if (!app || !app.chart || $('cityView').hidden) return;
+    if (!app || $('cityView').hidden) return;
+    const h = homePt();
+    if (!app.chart || !Number.isFinite(h.lat) || Math.abs(h.lat) >= 90 || !Number.isFinite(h.lon) || Math.abs(h.lon) > 180) {
+      rays = [];
+      if (layer) layer.clearLayers();
+      if (dialLayer) dialLayer.clearLayers();
+      for (const id of ['citySub', 'cityRays', 'cityNear', 'cityGoals', 'citySpread']) $(id).textContent = '';
+      $('cityReloc').textContent = app.chart ? 'На географическом полюсе азимут и дома не определены. Выберите другую точку отсчёта.' : 'Сначала уточните дату, время и место рождения.';
+      syncControls();
+      return;
+    }
     const c = cityPlace();
     rays = computeRays();
     $('cityTitle').textContent = `${c.name}${c.country ? ', ' + c.country : ''}${opts().place ? '' : ' · город рождения'}`;
-    const h = homePt();
     $('citySub').textContent = `Точка отсчёта (0°) — ${opts().home ? (opts().homeName || 'ваша точка') : 'центр города'}: ${num(h.lat, 5)}°, ${num(h.lon, 5)}° · лучи — направления планет в момент вашего рождения, как их видно из этой точки; шкала вокруг неё — азимут от 0° (север) до 360°`;
     syncControls();
     if (ensureMap()) {
@@ -446,7 +461,7 @@
       $('cityHereNote').textContent = 'Определяем место…';
       navigator.geolocation.getCurrentPosition((pos) => {
         const lat = pos.coords.latitude, lon = pos.coords.longitude, near = app.nearestCity(lat, lon);
-        const p = near && near.km < 60 ? { name: near.city.ru, country: near.city.c, lat: near.city.lat, lon: near.city.lon, tz: near.city.tz } : { name: `${num(lat, 2)}°, ${num(lon, 2)}°`, country: '', lat, lon, tz: near ? near.city.tz : 'UTC' };
+        const p = { name: near && near.km < 60 ? near.city.ru : `${num(lat, 2)}°, ${num(lon, 2)}°`, country: near && near.km < 60 ? near.city.c : '', lat, lon };
         $('cityHereNote').textContent = '';
         setPlace(p, { lat: +lat.toFixed(6), lon: +lon.toFixed(6) }, 'ваше местоположение');
       }, () => { $('cityHereNote').textContent = 'Не удалось определить место: разрешите доступ к геопозиции или выберите город.'; }, { timeout: 10000, maximumAge: 600000 });

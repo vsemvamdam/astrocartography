@@ -197,13 +197,13 @@
     const namesake = tz.split('/').pop();
     let city = CITIES.find((c) => c.tz === tz && (c.en || '').replace(/ /g, '_') === namesake) || CITIES.find((c) => c.tz === tz);
     if (!city) {
-      const same = new Set(D.tzs.filter((z) => ACG.tzOffsetMin(z, now) === own));
+      const same = new Set(D.tzs.filter((z) => { try { return ACG.tzOffsetMin(z, now) === own; } catch (_) { return false; } }));
       city = CITIES.find((c) => same.has(c.tz)) || CITIES.find((c) => c.en === 'Moscow');
     }
     const t = new Date(now + ACG.tzOffsetMin(city.tz, now) * 60000);
     return {
       date: `${t.getUTCFullYear()}-${pad(t.getUTCMonth() + 1)}-${pad(t.getUTCDate())}`,
-      time: `${pad(t.getUTCHours())}:${pad(t.getUTCMinutes())}`,
+      time: `${pad(t.getUTCHours())}:${pad(t.getUTCMinutes())}:${pad(t.getUTCSeconds())}`,
       place: { name: city.ru, country: city.c, lat: city.lat, lon: city.lon, tz: city.tz },
     };
   }
@@ -241,7 +241,7 @@
         // nothing entered yet (including the old 1996 sample): back to the moment of this visit
         st.example = s.example === true || (s.example == null && s.date === '1996-12-27' && s.time === '14:20');
         if (st.example) {
-          Object.assign(st, { date: EXAMPLE.date, time: EXAMPLE.time, place: JSON.parse(JSON.stringify(EXAMPLE.place)), manualOffset: null });
+          Object.assign(st, { date: EXAMPLE.date, time: EXAMPLE.time, place: JSON.parse(JSON.stringify(EXAMPLE.place)), manualOffset: null, birthChoice: null });
           dropAutoFamily(st, s.date);
         }
         return st;
@@ -1101,7 +1101,7 @@
   function pickAt(lat, lon) {
     const near = nearestCity(lat, lon);
     const name = near && near.km < 25 ? near.city.ru : `${num(lat, 2)}°, ${num(ACG.norm180(lon), 2)}°`;
-    setPlace({ name, country: near && near.km < 25 ? near.city.c : '', lat, lon: ACG.norm180(lon), tz: near ? near.city.tz : 'UTC' });
+    setPlace({ name, country: near && near.km < 25 ? near.city.c : '', lat, lon: ACG.norm180(lon), tz: null, source: 'coordinates' });
     setPicking(false);
   }
   // a street map in a dialog (js/city-view.js), precise to the building and working in every section;
@@ -1118,12 +1118,27 @@
   const placeLabel = (p) => p.country ? `${p.name}, ${p.country}` : p.name;
   bPlace.value = placeLabel(state.place);
 
-  const offs = [];
-  for (let m = -12 * 60; m <= 14 * 60; m += 30) offs.push(m);
-  offs.push(345, 525, 765);
-  [...new Set(offs)].sort((a, b) => a - b).forEach((m) => {
-    const o = document.createElement('option'); o.value = m; o.textContent = fmtOffset(m); $('manualOffset').appendChild(o);
-  });
+  // Legacy saved profiles use minutes (possibly fractional). New calculations use signed seconds.
+  const storedOffset = (p) => p && Number.isInteger(p.offsetSeconds) ? p.offsetSeconds
+    : p && typeof p.manualOffset === 'number' && Number.isFinite(p.manualOffset) ? Math.round(p.manualOffset * 60) : null;
+  const offsetText = (seconds) => {
+    const n = Math.abs(seconds);
+    return `${seconds < 0 ? '-' : '+'}${pad(Math.floor(n / 3600))}:${pad(Math.floor(n / 60) % 60)}:${pad(n % 60)}`;
+  };
+  function parseOffset(text) {
+    const m = /^([+−-])(\d{1,2}):([0-5]\d)(?::([0-5]\d))?$/.exec(String(text).trim());
+    if (!m || +m[2] > 23) return null;
+    const value = +m[2] * 3600 + +m[3] * 60 + +(m[4] || 0);
+    return m[1] === '+' || value === 0 ? value : -value;
+  }
+  const clockText = (ms) => new Date(ms).toISOString().slice(0, 19).replace('T', ' ') + ' UTC';
+  function syncManual(boxId, inputId, p) {
+    const offset = storedOffset(p);
+    $(boxId).checked = offset != null;
+    $(inputId).hidden = offset == null;
+    $(inputId).value = offset == null ? '' : offsetText(offset);
+  }
+  syncManual('manualTz', 'manualOffset', state);
 
   const liveDate = state.date;
   function userEdited() { if (state.example) { state.example = false; dropAutoFamily(state, liveDate); $('exampleNote').hidden = true; } }
@@ -1131,48 +1146,145 @@
   $('exampleWhen').textContent = `${isoToRu(state.date)}, ${state.time}, ${state.place.name}`;
 
   let recomputeTimer = 0;
-  const schedule = () => { clearTimeout(recomputeTimer); recomputeTimer = setTimeout(recompute, 120); };
+  let birthRevision = 0;
+  let partnerRevision = 0;
+  let coordinateInvalid = false;
+  const schedule = () => { ++birthRevision; clearTimeout(recomputeTimer); recomputeTimer = setTimeout(recompute, 100); };
   for (const el of [bDate, bTime]) {
-    el.addEventListener('input', () => { userEdited(); schedule(); });
-    el.addEventListener('change', () => { userEdited(); schedule(); });
+    const edit = () => { state.birthChoice = null; userEdited(); schedule(); };
+    el.addEventListener('input', edit);
+    el.addEventListener('change', edit);
   }
   $('manualTz').addEventListener('change', (e) => {
     $('manualOffset').hidden = !e.target.checked;
-    if (e.target.checked) {
-      const cur = currentOffset != null ? currentOffset : 0;
-      const sel = $('manualOffset');
-      if (![...sel.options].some((o) => +o.value === cur)) { const o = document.createElement('option'); o.value = cur; o.textContent = fmtOffset(cur); sel.appendChild(o); }
-      sel.value = String(cur);
-      state.manualOffset = cur;
-    } else state.manualOffset = null;
+    state.manualOffset = null; state.offsetSeconds = null; state.birthChoice = null;
+    // Do not assume UTC+0, even when the previous calculation had no offset.
+    $('manualOffset').value = e.target.checked && currentOffset != null ? offsetText(Math.round(currentOffset * 60)) : '';
+    if (e.target.checked) $('manualOffset').focus();
     userEdited(); recompute();
   });
-  $('manualOffset').addEventListener('change', (e) => { state.manualOffset = +e.target.value; userEdited(); recompute(); });
-  if (state.manualOffset != null) { $('manualTz').checked = true; $('manualOffset').hidden = false; }
+  $('manualOffset').addEventListener('input', () => { state.birthChoice = null; userEdited(); schedule(); });
+
+  // Labelled catalogue cities have an explicit zone. Raw coordinates, including old numeric
+  // saved place labels, are always looked up by polygon; no nearby city's zone is copied.
+  function needsPolygon(p) {
+    return p && (p.source === 'coordinates' || /^[-−\d.,°\s]+$/.test(p.name || '') || (!p.tz && p.source !== 'catalogue'));
+  }
+  function birthKey(d) {
+    const p = d.place || {};
+    const time = String(d.time || '').split(':').map(Number).concat([0]).slice(0, 3);
+    return JSON.stringify([d.date, ...time, p.lat, p.lon, p.tz]);
+  }
+  function birthParts(d) {
+    const dm = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d.date || ''), tm = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(d.time || '');
+    if (!dm || !tm) return null;
+    return { year: +dm[1], month: +dm[2], day: +dm[3], hour: +tm[1], minute: +tm[2], second: +(tm[3] || 0) };
+  }
+  const publicError = (reason, place) => ({ status: 'invalid', reason, place, candidates: [] });
+  function resolveKnownBirth(d, place) {
+    const parts = birthParts(d);
+    if (!parts) return publicError('date-time', place);
+    try {
+      return { ...ACG.resolveLocalTime({ ...parts, zone: place.tz || null, longitude: place.lon, offsetSeconds: d.offsetSeconds }), place };
+    } catch (e) {
+      console.error('AstroSky birth timezone:', e);
+      return { status: 'unresolved', reason: 'timezone-rules', place, candidates: [] };
+    }
+  }
+  const coordinateZones = new Map();
+  function resolvePlace(p) {
+    if (!needsPolygon(p)) return p;
+    const label = (tz) => ({ ...p, tz, source: 'coordinates' });
+    const key = `${p.lat},${p.lon}`;
+    if (coordinateZones.has(key)) {
+      const value = coordinateZones.get(key);
+      return value && typeof value.then === 'function' ? value.then(label, () => label(null)) : label(value);
+    }
+    if (!window.TzPolygons) return label(null);
+    const pending = TzPolygons.lookup(p.lat, p.lon).then((tz) => { coordinateZones.set(key, tz); return tz; },
+      (error) => { coordinateZones.delete(key); throw error; });
+    coordinateZones.set(key, pending);
+    return pending.then(label, () => label(null));
+  }
+  // Returns synchronously for known/cache-hit zones so existing profile loading is preserved.
+  function resolveBirth(d) {
+    const p = d.place;
+    if (!p || !Number.isFinite(p.lat) || !Number.isFinite(p.lon) || Math.abs(p.lat) > 90 || Math.abs(p.lon) > 180) return publicError('coordinates', p);
+    const place = resolvePlace(p);
+    return place && typeof place.then === 'function' ? place.then((resolved) => resolveKnownBirth(d, resolved)) : resolveKnownBirth(d, place);
+  }
+  function allBirthOptions(r) {
+    if (r.status === 'gap') return [r.gap?.earlier, r.gap?.later].filter(Boolean);
+    return r.candidates || [];
+  }
+  function chosenBirth(r, d, choice) {
+    if (r.status === 'ok') return r.candidates[0];
+    if (!choice || choice.key !== birthKey({ ...d, place: r.place })) return null;
+    return allBirthOptions(r).find((x) => x.utc === choice.utc) || null;
+  }
+  function chartAngles(c, p) {
+    return NATAL.angleStatus(ACG.norm360(c.gast + p.lon), c.eps, p.lat);
+  }
+  function previewBirth(r, candidate) {
+    if (!r.place || !candidate || !Number.isFinite(candidate.utc)) return { asc: null, moon: null };
+    const c = ACG.computeChart(candidate.utc, { node: state.nodeMode });
+    const angles = chartAngles(c, r.place);
+    return { asc: angles.valid ? angles.asc : null, moon: c.bodies.find((b) => b.id === 'Moon')?.elon ?? null };
+  }
+  function offerTimeChoices(el, r, callback) {
+    el.replaceChildren();
+    for (const c of allBirthOptions(r)) {
+      const button = document.createElement('button');
+      button.type = 'button'; button.className = 'pill';
+      const shift = c.shiftSeconds ? ` · сдвиг местного времени ${c.shiftSeconds > 0 ? '+' : ''}${c.shiftSeconds} с` : '';
+      button.textContent = `${clockText(c.utc)} · ${fmtOffset(c.offsetSeconds / 60)}${shift}`;
+      button.addEventListener('click', () => callback(c));
+      el.append(button);
+    }
+    el.hidden = !el.childElementCount;
+  }
+  function birthError(r) {
+    if (r.reason === 'coordinates') return 'Проверьте координаты: широта от −90° до 90°, долгота от −180° до 180°.';
+    if (r.reason === 'manual') return 'Введите смещение со знаком в формате +ЧЧ:ММ:СС; например +05:45:00.';
+    if (r.status === 'ambiguous') return 'Такое местное время было дважды. Выберите нужное смещение.';
+    if (r.status === 'gap') return 'Такого местного времени не было. Исправьте время или явно подтвердите один из вариантов.';
+    if (r.status === 'invalid') return 'Укажите действительные дату и время рождения (1800–2100).';
+    return 'Не удалось определить часовой пояс. Проверьте место рождения или задайте смещение вручную.';
+  }
 
   // manual coordinates: decimal (51,6667 or -73.98) or degrees and minutes (51°40′, 51 40, 39°12' E)
   function parseCoord(text, max) {
     const t = String(text).trim().replace(/,/g, '.').toUpperCase();
     if (!t) return null;
     const neg = /^\s*-/.test(t) || /[SWЮЗ]/.test(t);   // minus, S/W, ю.ш./з.д.
+    if (!/^[-+]?\s*\d/.test(t) || /[^\d.°′″'"\s+\-NSEWСЮВЗШД]/.test(t)) return null;
     const nums = t.match(/\d+(?:\.\d+)?/g);
-    if (!nums) return null;
+    if (!nums || nums.length > 3 || (nums[1] && +nums[1] >= 60) || (nums[2] && +nums[2] >= 60)) return null;
+    if (nums.length > 1 && nums[0].includes('.')) return null;
     let v = +nums[0] + (nums[1] ? +nums[1] / 60 : 0) + (nums[2] ? +nums[2] / 3600 : 0);
     if (neg) v = -v;
     return Math.abs(v) <= max ? v : null;
   }
-  for (const [id, max, key] of [['bLat', 90, 'lat'], ['bLon', 180, 'lon']]) {
-    $(id).addEventListener('change', () => {
-      const v = parseCoord($(id).value, max);
-      if (v == null) { $(id).setAttribute('aria-invalid', 'true'); return; }
-      $(id).removeAttribute('aria-invalid');
-      setPlace(Object.assign({}, state.place, { [key]: v }));
-    });
+  const coordFields = [['bLat', 90, 'lat'], ['bLon', 180, 'lon']];
+  function editCoordinates() {
+    const coords = {};
+    for (const [id, max, key] of coordFields) {
+      const field = $(id), v = parseCoord(field.value, max);
+      if (v == null) field.setAttribute('aria-invalid', 'true');
+      else { field.removeAttribute('aria-invalid'); coords[key] = v; }
+    }
+    coordinateInvalid = !Number.isFinite(coords.lat) || !Number.isFinite(coords.lon);
+    if (coordinateInvalid) { recompute(); return; }
+    setPlace({ ...coords, name: `${num(coords.lat, 2)}°, ${num(coords.lon, 2)}°`, country: '', tz: null, source: 'coordinates' });
+  }
+  for (const [id] of coordFields) {
+    $(id).addEventListener('change', editCoordinates);
     $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $(id).blur(); } });
   }
 
   function setPlace(p) {
-    state.place = p;
+    coordinateInvalid = false; $('bLat').removeAttribute('aria-invalid'); $('bLon').removeAttribute('aria-invalid');
+    state.place = p; state.birthChoice = null;
     bPlace.value = placeLabel(p);
     userEdited();
     recompute();
@@ -1200,8 +1312,8 @@
       const c = items[i];
       if (!c) return;
       let p;
-      if (c.coord) { const near = nearestCity(c.lat, c.lon); p = { name: `${num(c.lat, 2)}°, ${num(c.lon, 2)}°`, country: '', lat: c.lat, lon: c.lon, tz: near ? near.city.tz : 'UTC' }; }
-      else p = { name: c.ru, country: c.c, lat: c.lat, lon: c.lon, tz: c.tz };
+      if (c.coord) p = { name: `${num(c.lat, 2)}°, ${num(c.lon, 2)}°`, country: '', lat: c.lat, lon: c.lon, tz: null, source: 'coordinates' };
+      else p = { name: c.ru, country: c.c, lat: c.lat, lon: c.lon, tz: c.tz, source: 'catalogue' };
       list.hidden = true; input.setAttribute('aria-expanded', 'false');
       onChoose(p);
       input.value = label() || placeLabel(p);
@@ -1421,38 +1533,72 @@
 
   /* -------------------------------- partner -------------------------------- */
   function computePartner() {
+    const ticket = ++partnerRevision;
     partnerChart = null; partnerConv = null;
     const p = state.partner;
-    const m = p && /^(\d{4})-(\d{2})-(\d{2})$/.exec(p.date || ''), t = p && /^(\d{1,2}):(\d{2})/.exec(p.time || '');
-    if (!p || !m || !t || !p.place) { renderPartnerStatus(); return; }
-    try { partnerConv = ACG.localToUtc(+m[1], +m[2], +m[3], +t[1], +t[2], p.place.tz || 'UTC', p.manualOffset, p.place.lon); }
-    catch (e) { partnerConv = ACG.localToUtc(+m[1], +m[2], +m[3], +t[1], +t[2], 'UTC', 0); }
-    partnerChart = ACG.computeChart(partnerConv.utc, { node: state.nodeMode });
-    partnerChart.bodies.forEach((b) => { if (b.id === 'Node') b.retro = b.speed < 0.005; });
-    renderPartnerStatus();
+    $('pTimeChoices').replaceChildren(); $('pTimeChoices').hidden = true;
+    if (!p || !p.date || !p.time || !p.place) { renderPartnerStatus(); return; }
+    const manual = $('pManualTz').checked;
+    const offset = manual ? parseOffset($('pManualOffset').value) : null;
+    p.manualOffset = offset == null ? null : offset / 60; p.offsetSeconds = offset;
+    const d = { ...p, offsetSeconds: offset };
+    const finish = (r) => {
+      if (ticket !== partnerRevision) return;
+      const c = chosenBirth(r, d, p.birthChoice);
+      if (!c) {
+        offerTimeChoices($('pTimeChoices'), r, (option) => {
+          p.birthChoice = { key: birthKey({ ...d, place: r.place }), utc: option.utc };
+          partnerChanged();
+        });
+        renderPartnerStatus(birthError(r)); return;
+      }
+      p.place = r.place;
+      const next = ACG.computeChart(c.utc, { node: state.nodeMode });
+      if (!chartAngles(next, p.place).valid) { renderPartnerStatus('В этих координатах и в этот момент Асцендент не определён.'); return; }
+      partnerChart = next; partnerConv = c;
+      partnerChart.bodies.forEach((b) => { if (b.id === 'Node') b.retro = b.speed < 0.005; });
+      renderPartnerStatus();
+    };
+    const work = manual && offset == null ? publicError('manual', p.place) : resolveBirth(d);
+    if (work && typeof work.then === 'function') {
+      renderPartnerStatus('Определяем часовой пояс партнёра…');
+      return work.then((r) => { if (ticket === partnerRevision) { finish(r); redrawPartner(); } });
+    }
+    finish(work);
   }
-  function renderPartnerStatus() {
+  function renderPartnerStatus(error = '') {
     const p = state.partner;
     $('pClear').hidden = !p;
-    $('pStatus').textContent = partnerChart ? `UTC ${new Date(partnerConv.utc).toISOString().slice(0, 16).replace('T', ' ')} · ${fmtOffset(partnerConv.offset)}` : 'Заполните дату, время и место — появятся синастрия, композит и карта пары.';
+    $('pStatus').textContent = error || (partnerChart
+      ? `${clockText(partnerConv.utc)} · ${fmtOffset(partnerConv.offsetSeconds / 60)}`
+      : 'Заполните дату, время и место — появятся синастрия, композит и карта пары.');
   }
   function setPartner(p) {
     state.partner = p;
     $('pName').value = p ? p.name || '' : ''; $('pDate').value = p ? p.date || '' : ''; $('pTime').value = p ? p.time || '' : '';
     $('pPlace').value = p && p.place ? placeLabel(p.place) : '';
+    syncManual('pManualTz', 'pManualOffset', p);
     partnerChanged();
   }
-  function partnerChanged() {
-    computePartner(); saveState(); buildLines(); rankCities();
+  function redrawPartner() {
+    saveState(); buildLines(); rankCities();
     if (selected || lineCard) renderInfo();
     requestDraw();
     if (window.NatalView) NatalView.update();
   }
+  function partnerChanged() { computePartner(); redrawPartner(); }
   (function initPartner() {
     const ensure = () => (state.partner = state.partner || { name: '', date: '', time: '12:00', place: null });
+    const edit = () => { ensure().birthChoice = null; partnerChanged(); };
     $('pName').addEventListener('input', (e) => { ensure().name = e.target.value.trim(); saveState(); if (window.NatalView) NatalView.update(); });
-    for (const id of ['pDate', 'pTime']) $(id).addEventListener('change', (e) => { ensure()[id === 'pDate' ? 'date' : 'time'] = e.target.value; partnerChanged(); });
-    makePlaceSearch($('pPlace'), $('pSuggest'), () => state.partner && state.partner.place, (pl) => { ensure().place = pl; partnerChanged(); });
+    for (const id of ['pDate', 'pTime']) $(id).addEventListener('change', (e) => { ensure()[id === 'pDate' ? 'date' : 'time'] = e.target.value; edit(); });
+    makePlaceSearch($('pPlace'), $('pSuggest'), () => state.partner && state.partner.place, (pl) => { ensure().place = pl; edit(); });
+    $('pManualTz').addEventListener('change', (e) => {
+      $('pManualOffset').hidden = !e.target.checked;
+      if (e.target.checked) $('pManualOffset').focus();
+      edit();
+    });
+    $('pManualOffset').addEventListener('input', edit);
     $('pClear').addEventListener('click', () => { state.partnerLines = false; $('pLines').checked = false; setPartner(null); });
     $('pLines').checked = !!state.partnerLines;
     $('pLines').addEventListener('change', (e) => { state.partnerLines = e.target.checked; saveState(); buildLines(); requestDraw(); });
@@ -1488,49 +1634,12 @@
   const extraAsteroidsReady = () => (needExtraAsteroids() ? Promise.resolve(true) : new Promise((done) => extraWaiting.push(done)));
   const wantsExtra = () => EXTRA_AST.some((id) => state.bodies[id] === true) || !!(state.natal && state.natal.asteroids2);
 
-  function recompute() {
-    if (wantsExtra()) needExtraAsteroids();
-    if (!window.Astronomy) { showStatus('Не загрузилась астрономическая библиотека. Проверьте интернет и обновите страницу.'); return; }
-    const dm = /^(\d{4})-(\d{2})-(\d{2})$/.exec(bDate.value), tm = /^(\d{1,2}):(\d{2})/.exec(bTime.value);
-    if (!dm) { showStatus('Укажите дату рождения.'); return; }
-    if (!tm) { showStatus('Укажите время рождения. Если оно неизвестно, поставьте 12:00 — линии сдвинутся, но общую картину вы увидите.'); return; }
-    const y = +dm[1], mo = +dm[2], d = +dm[3], hh = +tm[1], mi = +tm[2];
-    if (y < 1800 || y > 2100) { showStatus('Год должен быть между 1800 и 2100.'); return; }
-    showStatus('');
-    state.date = bDate.value; state.time = bTime.value.slice(0, 5);
-    const P = state.place;
-    let conv;
-    try { conv = ACG.localToUtc(y, mo, d, hh, mi, P.tz, state.manualOffset, P.lon); }
-    catch (e) { conv = ACG.localToUtc(y, mo, d, hh, mi, 'UTC', 0); }
-    currentOffset = conv.offset; lastConv = conv;
-    chart = ACG.computeChart(conv.utc, { node: state.nodeMode });
-    // nodes are conventionally retrograde; mark them direct only when clearly moving forward
-    chart.bodies.forEach((b) => { if (b.id === 'Node') b.retro = b.speed < 0.005; });
-    computeDyn();
-    computePartner();
-    rankCities();
-
-    const u = new Date(conv.utc);
-    const utcStr = `${pad(u.getUTCDate())}.${pad(u.getUTCMonth() + 1)}.${u.getUTCFullYear()} ${pad(u.getUTCHours())}:${pad(u.getUTCMinutes())}`;
-    $('tzName').textContent = state.manualOffset != null ? 'вручную' : P.tz;
-    $('tzOffset').textContent = fmtOffset(conv.offset);
-    const tzNote = timeZoneNote(conv);
-    $('tzNote').textContent = tzNote; $('tzNote').hidden = !tzNote;
-    $('utcOut').textContent = `${utcStr} UTC`;
-    const dmS = (v) => { const a = Math.abs(v), d = Math.floor(a); let m = Math.round((a - d) * 60); return m === 60 ? `${d + 1}°00′` : `${d}°${pad(m)}′`; };
-    $('placeCoords').textContent = `${dmS(P.lat)} ${P.lat >= 0 ? 'с.ш.' : 'ю.ш.'} · ${dmS(ACG.norm180(P.lon))} ${ACG.norm180(P.lon) >= 0 ? 'в.д.' : 'з.д.'}`;
-    for (const [id, v] of [['bLat', P.lat], ['bLon', ACG.norm180(P.lon)]]) {
-      const el = $(id);
-      if (document.activeElement !== el) { el.value = num(v, 4); el.removeAttribute('aria-invalid'); }
-    }
-    $('mhDate').textContent = `${d} ${MONTHS[mo - 1]} ${y} · ${pad(hh)}:${pad(mi)} · ${P.name}`;
-    updateHeadMeta();
+  function redrawBirth() {
     renderPlanets();
     buildLines();
+    rankCities();
     if (selected || lineCard) renderInfo();
-    saveState();
-    measureHead();
-    requestDraw();
+    saveState(); measureHead(); requestDraw();
     if (window.NatalView) NatalView.update();
     if (window.AscendentView) AscendentView.update();
     if (window.ToolsView) ToolsView.update();
@@ -1538,21 +1647,109 @@
     if (window.HomeView) HomeView.update();
     if (window.DiaryView) DiaryView.update();
   }
+  function clearBirth(message) {
+    chart = null; dyn = null; currentOffset = null; lastConv = null;
+    $('tzName').textContent = state.place?.tz || 'Не определён';
+    $('tzOffset').textContent = '—'; $('utcOut').textContent = '—'; $('tzNote').hidden = true;
+    $('mhDate').textContent = ''; $('mhMeta').textContent = '';
+    $('bestList').replaceChildren();
+    for (const id of ['natBirthBlocked', 'cityBirthBlocked', 'diaryBirthBlocked']) {
+      $(id).textContent = message;
+      $(id).hidden = false;
+    }
+    document.body.classList.add('birth-unresolved');
+    showStatus(message);
+    redrawBirth();
+    return false;
+  }
+  function recompute() {
+    clearTimeout(recomputeTimer);
+    const ticket = ++birthRevision;
+    const offset = $('manualTz').checked ? parseOffset($('manualOffset').value) : null;
+    state.date = bDate.value; state.time = bTime.value;
+    state.offsetSeconds = offset; state.manualOffset = offset == null ? null : offset / 60;
+    const d = { date: state.date, time: state.time, place: state.place, offsetSeconds: offset };
+    $('bTimeChoices').replaceChildren(); $('bTimeChoices').hidden = true;
+    if (wantsExtra()) needExtraAsteroids();
+    if (!window.Astronomy) return clearBirth('Не загрузилась астрономическая библиотека. Проверьте интернет и обновите страницу.');
+    if (coordinateInvalid) return clearBirth(birthError(publicError('coordinates')));
+    const finish = (r) => {
+      if (ticket !== birthRevision) return false;
+      const P = r.place || state.place;
+      state.place = P;
+      const c = chosenBirth(r, d, state.birthChoice);
+      $('tzName').textContent = P.tz || 'Не определён';
+      if (!c) {
+        offerTimeChoices($('bTimeChoices'), r, (option) => {
+          state.birthChoice = { key: birthKey({ ...d, place: P }), utc: option.utc };
+          recompute();
+        });
+        return clearBirth(birthError(r));
+      }
+      const next = ACG.computeChart(c.utc, { node: state.nodeMode });
+      if (!chartAngles(next, P).valid) return clearBirth('В этих координатах и в этот момент Асцендент и дома не определены.');
+      currentOffset = c.offsetSeconds / 60;
+      lastConv = { ...c, offset: currentOffset, zone: P.tz || null, status: r.status, version: r.version };
+      chart = next;
+      chart.bodies.forEach((b) => { if (b.id === 'Node') b.retro = b.speed < 0.005; });
+      computeDyn(); computePartner();
+      const parts = birthParts(d);
+      $('tzOffset').textContent = fmtOffset(currentOffset);
+      const note = timeZoneNote(lastConv);
+      $('tzNote').textContent = note; $('tzNote').hidden = !note;
+      $('utcOut').textContent = clockText(c.utc);
+      $('placeCoords').textContent = `${fmtLat(P.lat)} · ${fmtLon(P.lon)}`;
+      for (const [id, v] of [['bLat', P.lat], ['bLon', ACG.norm180(P.lon)]]) {
+        const el = $(id);
+        if (document.activeElement !== el) { el.value = num(v, 4); el.removeAttribute('aria-invalid'); }
+      }
+      $('mhDate').textContent = `${parts.day} ${MONTHS[parts.month - 1]} ${parts.year} · ${state.time} · ${P.name}`;
+      updateHeadMeta();
+      document.body.classList.remove('birth-unresolved');
+      for (const id of ['natBirthBlocked', 'cityBirthBlocked', 'diaryBirthBlocked']) $(id).hidden = true;
+      showStatus('');
+      redrawBirth();
+      return true;
+    };
+    const work = $('manualTz').checked && offset == null ? publicError('manual', state.place) : resolveBirth(d);
+    if (work && typeof work.then === 'function') {
+      clearBirth('Определяем часовой пояс по координатам…');
+      return work.then(finish);
+    }
+    return finish(work);
+  }
 
   /* --------------------------------- views -------------------------------- */
   function timeZoneNote(conv) {
-    return conv.source === 'lmt' ? 'Поясного времени тогда ещё не было: взято местное среднее время места рождения, по его долготе (4 минуты на градус). Если в документах время другого города, задайте смещение вручную.'
-      : conv.gap ? 'В этот день часы переводили вперёд, и такого времени на часах не было. Оно взято по смещению до перевода; если в документах другое, задайте смещение вручную.'
-      : conv.ambiguous ? 'В этот день часы переводили назад, и такое время было дважды. Взято первое, по смещению до перевода; если имелось в виду второе, задайте смещение вручную.' : '';
+    if (conv.source === 'manual') return 'Использовано заданное вручную смещение.';
+    if (conv.source === 'lmt') return 'Использовано местное среднее время, рассчитанное по долготе.';
+    if (conv.status === 'gap') return 'Применён подтверждённый сдвиг из несуществующего местного времени.';
+    return conv.status === 'ambiguous' ? 'Применён выбранный вариант повторного местного времени.' : '';
   }
-  // load a saved chart into the form (from the personal account)
+  // Load a saved chart (legacy minute storage is preserved) or apply the calculator choice.
   function loadChart(d) {
-    state.date = d.date; state.time = d.time; state.place = d.place; state.manualOffset = d.manualOffset == null ? null : d.manualOffset;
+    coordinateInvalid = false;
+    $('bLat').removeAttribute('aria-invalid'); $('bLon').removeAttribute('aria-invalid');
+    const offset = storedOffset(d);
+    state.date = d.date; state.time = d.time; state.place = d.place;
+    state.offsetSeconds = offset; state.manualOffset = offset == null ? null : offset / 60; state.birthChoice = d.birthChoice || null;
     bDate.value = d.date; bTime.value = d.time; bPlace.value = placeLabel(d.place);
-    $('manualTz').checked = state.manualOffset != null; $('manualOffset').hidden = state.manualOffset == null;
-    if (state.manualOffset != null) $('manualOffset').value = String(state.manualOffset);
-    userEdited(); recompute(); fitWorld(); requestDraw();
+    syncManual('manualTz', 'manualOffset', state);
+    userEdited();
+    const result = recompute();
+    fitWorld(); requestDraw();
+    return result;
   }
+  async function applyBirth(d) {
+    const r = await resolveBirth(d);
+    if (d.isCurrent && !d.isCurrent()) return false;
+    const c = d.candidate || (r.status === 'ok' ? r.candidates[0] : null);
+    if (!c || !allBirthOptions(r).some((option) => option.utc === c.utc)) return false;
+    return loadChart({ ...d, place: r.place, manualOffset: d.offsetSeconds == null ? null : d.offsetSeconds / 60,
+      birthChoice: { key: birthKey({ ...d, place: r.place }), utc: c.utc } });
+  }
+  const currentBirth = () => ({ date: state.date, time: state.time, place: state.place, manualOffset: state.manualOffset,
+    offsetSeconds: state.offsetSeconds ?? storedOffset(state), birthChoice: state.birthChoice || null });
   const APP = {
     state,
     save: saveState,
@@ -1566,7 +1763,7 @@
     extraAsteroidsReady,
     cities: CITIES,
     placeLabel, makePlaceSearch, nearestCity, focusCity, setPartner, loadChart, fmtOffset,
-    current: () => ({ date: state.date, time: state.time, place: state.place, manualOffset: state.manualOffset }),
+    current: currentBirth, currentBirth, resolvePlace, resolveBirth, previewBirth, applyBirth,
   };
   window.ACG_APP = APP;
   const VIEWS = ['home', 'map', 'natal', 'ascendent', 'city', 'tools', 'sport', 'diary', 'doc'];
