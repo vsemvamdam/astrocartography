@@ -188,6 +188,8 @@
 
   /* -------------------------------- state --------------------------------- */
   const STORE = 'acg.v1';
+  const pdfPreview = window.__astroskyPdfPreview || null;
+  delete window.__astroskyPdfPreview;
   // until the visitor enters their own data the site shows the moment of this visit,
   // at the biggest city of their time zone (Moscow when it cannot be told)
   function liveMoment() {
@@ -225,7 +227,7 @@
   function loadState() {
     const base = JSON.parse(JSON.stringify(EXAMPLE));
     try {
-      const s = JSON.parse(localStorage.getItem(STORE) || 'null');
+      const s = JSON.parse(pdfPreview || localStorage.getItem(STORE) || 'null');
       if (s && s.date && s.place) {
         const st = Object.assign(base, s);
         st.angles = Object.assign({}, EXAMPLE.angles, s.angles);
@@ -249,7 +251,10 @@
     } catch (e) { /* storage unavailable */ }
     return base;
   }
-  function saveState() { try { localStorage.setItem(STORE, JSON.stringify(state)); } catch (e) { /* ignore */ } }
+  function saveState() {
+    if (pdfPreview) return; // imported chart and preview redraws must not change ordinary local state
+    try { localStorage.setItem(STORE, JSON.stringify(state)); } catch (e) { /* ignore */ }
+  }
   const state = loadState();
   state.dynDate = todayISO;
   const bodyOn = (id) => (state.bodies[id] != null ? state.bodies[id] !== false : !(ACG.BODIES.find((b) => b.id === id) || {}).asteroid);
@@ -1811,7 +1816,12 @@
   if (window.SportView) SportView.init(APP);
   if (window.HomeView) HomeView.init(APP);
   if (window.DiaryView) DiaryView.init(APP);
-  if (window.Account) Account.init(APP);
+  if (window.Account && !pdfPreview) Account.init(APP);
+  if (pdfPreview) $('pdfPreviewExit').addEventListener('click', () => {
+    const home = document.querySelector('base') ? '/' : location.pathname;
+    history.replaceState(null, '', home);
+    location.reload(); // leave the temporary state and reopen ordinary browser data
+  });
 
   /* ------------------------------- addresses ------------------------------- */
   // Every section, and every mode of the natal chart and of the tools, has its own address (/natalnaya-karta/,

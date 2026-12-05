@@ -8,7 +8,7 @@
    Loaded before js/app.js so it hears the first page. */
 (function () {
   'use strict';
-  const METRIKA_ID = 114639698;          // Yandex Metrica counter (metrika.yandex.ru → the counter's number); 0: off
+  const METRIKA_ID = document.documentElement.classList.contains('pdf-preview') ? 0 : 114639698;          // Yandex Metrica counter (metrika.yandex.ru → the counter's number); 0: off
   const CHOICE = 'astrosky.cookies';     // localStorage: 'yes' or 'no'
   const T = window.PAGE_TEXTS || { SECTIONS: {}, DOCS: {}, aboutHtml: () => '' };
   const $ = (id) => document.getElementById(id);
@@ -66,6 +66,7 @@
     const b = e.target.closest && e.target.closest('[data-act]');
     if (!b) return;
     const act = b.dataset.act;
+    if (!METRIKA_ID && act.startsWith('cookies-')) return;
     if (act === 'account') { const acc = $('accBtn'); if (acc) acc.click(); }
     else if (act === 'cookies-yes') { setChoice('yes'); bar(false); metrika(true); }
     else if (act === 'cookies-no') { setChoice('no'); bar(false); }
