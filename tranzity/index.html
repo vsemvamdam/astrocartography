@@ -33,24 +33,34 @@
 <script>
 /* Telegram Mini App. Telegram opens the site with its launch parameters in the hash (#tgWebAppData=…):
    only then (and on reloads inside Telegram) its SDK and js/telegram.js load, before the router reads the hash.
-   A chart sent from Telegram to the browser for a PDF comes as #s=<state>&v=<section>: the state goes to
-   localStorage, the hash back to the section. The fragment never reaches the server. */
+   A chart sent from Telegram to the browser for a PDF comes as #s=<state>&v=<section>: the state stays in
+   the current document, the hash goes back to the section. The fragment never reaches the server. */
 (function () {
-  var h = location.hash, inTg = /tgWebApp/.test(h) || /[?&]tg=1/.test(location.search);
-  try { if (inTg) sessionStorage.setItem('astrosky.tg', '1'); else inTg = sessionStorage.getItem('astrosky.tg') === '1'; } catch (e) { /* no storage */ }
-  if (inTg) document.write('<script src="js/vendor/telegram-web-app.js?v=8.0"><\/script><script src="js/telegram.js?v=20261120route"><\/script>');
-  var m = /^#s=([A-Za-z0-9_-]+)(?:&v=([a-z]+))?/.exec(h);
-  if (!m) return;
-  try {
-    var json = decodeURIComponent(escape(atob(m[1].replace(/-/g, '+').replace(/_/g, '/'))));
-    if (JSON.parse(json).date) { localStorage.setItem('acg.v1', json); sessionStorage.setItem('astrosky.pdfHint', '1'); }
-  } catch (e) { /* a broken link: the site opens as usual */ }
-  history.replaceState(null, '', location.pathname + location.search + '#' + (m[2] || 'home'));
+  var h = location.hash;
+  var m = /^#s=([A-Za-z0-9_-]+)(?:&v=([a-z]+))?$/.exec(h);
+  if (m) {
+    try {
+      var json = decodeURIComponent(escape(atob(m[1].replace(/-/g, '+').replace(/_/g, '/'))));
+      var preview = JSON.parse(json), place = preview && preview.place;
+      if (preview && /^\d{4}-\d{2}-\d{2}$/.test(preview.date) && place &&
+          typeof place.lat === 'number' && Math.abs(place.lat) <= 90 &&
+          typeof place.lon === 'number' && Math.abs(place.lon) <= 180) {
+        window.__astroskyPdfPreview = json;
+        document.documentElement.classList.add('pdf-preview');
+      }
+    } catch (e) { /* a broken link: the site opens as usual */ }
+    history.replaceState(null, '', location.pathname + location.search + '#' + (m[2] || 'home'));
+  }
+  if (!window.__astroskyPdfPreview) {
+    var inTg = /tgWebApp/.test(location.hash) || /[?&]tg=1/.test(location.search);
+    try { if (inTg) sessionStorage.setItem('astrosky.tg', '1'); else inTg = sessionStorage.getItem('astrosky.tg') === '1'; } catch (e) { /* no storage */ }
+    if (inTg) document.write('<script src="js/vendor/telegram-web-app.js?v=8.0"><\/script><script src="js/telegram.js?v=20261120route"><\/script>');
+    return;
+  }
   // point at the PDF button once the chart is drawn
   addEventListener('load', function () {
     setTimeout(function () {
       var b = document.getElementById('natPdf');
-      try { sessionStorage.removeItem('astrosky.pdfHint'); } catch (e) { /* no storage */ }
       if (!b || b.hidden) return;
       b.scrollIntoView({ block: 'center', behavior: 'smooth' });
       b.classList.add('pdf-hint');
@@ -62,6 +72,14 @@
 :root { padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px); }
 body { margin: 0; }
 [hidden] { display: none !important; }
+.pdf-preview #natSave, .pdf-preview #ascSave { display: none !important; }
+#pdfPreviewBanner { display: none; }
+.pdf-preview #pdfPreviewBanner {
+  display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: center; justify-content: center;
+  position: relative; z-index: 2; flex: none; padding: 6px 14px;
+  background: #131c2f; color: #e7d7bd; text-align: center; font-size: 13px;
+}
+#pdfPreviewExit { min-height: 44px; color: inherit; background: transparent; border: 0; padding: 0 6px; font: inherit; text-decoration: underline; cursor: pointer; }
 </style>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -2096,6 +2114,10 @@ body[data-view="doc"] .panel { display: none !important; }
     </button>
   </div>
 </header>
+<div id="pdfPreviewBanner">
+  <span>Предпросмотр PDF из Telegram. Ваши данные и настройки в браузере не изменятся.</span>
+  <button type="button" id="pdfPreviewExit">Вернуться к моим данным</button>
+</div>
 
 <div class="app" id="app">
   <section class="mapwrap" id="mapwrap" hidden aria-label="Карта мира с линиями планет">
@@ -2787,8 +2809,8 @@ addEventListener('DOMContentLoaded', function () {
 <script src="js/account.js?v=20261203savepicker"></script>
 <script src="js/home-view.js?v=20261127herointro"></script>
 <script src="js/page-texts.js?v=20261127ascendent"></script>
-<script src="js/pages.js?v=20261120docs"></script>
+<script src="js/pages.js?v=20261205pdfpreview"></script>
 <script src="js/tz-polygons.js?v=20261203accuracy"></script>
-<script src="js/app.js?v=20261203accuracy"></script>
+<script src="js/app.js?v=20261205pdfpreview"></script>
 </body>
 </html>
