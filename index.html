@@ -725,6 +725,7 @@ body[data-view="natal"][data-natmode="child"] section[aria-labelledby="hBirth"] 
 #wheel .w-asp { stroke-linecap: round; stroke-width: calc(var(--sw, 1.5px) * var(--zs, 1)); }
 #wheel .w-asp-hard { stroke: var(--asp-hard); }
 #wheel .w-asp-soft { stroke: var(--asp-soft); }
+#wheel .w-asp-neutral { stroke: var(--brass); fill: none; }
 #wheel .w-asp-minor { stroke: var(--asp-minor); stroke-dasharray: 7 6; }
 #wheel .w-planet { font-family: var(--f-glyph); font-size: 46px; text-anchor: middle; dominant-baseline: central; }
 #wheel .w-deg { font-family: var(--f-mono); font-size: 23px; font-weight: 500; fill: var(--fg); text-anchor: middle; dominant-baseline: central; }
@@ -740,6 +741,10 @@ body[data-view="natal"][data-natmode="child"] section[aria-labelledby="hBirth"] 
 /* ------------------------- natal modes and solar ------------------------- */
 .nat-modes { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
 .nat-modes .seg button { font-size: 14px; padding: 7px 15px; }
+.natal-birth-action { min-height: 44px; }
+body:not([data-view="natal"][data-natmode="natal"]) .natal-birth-action,
+.birth-unresolved #natReturn { display: none; }
+#natReturn { justify-self: start; }
 /* Hold the action slots in the modes that can calculate a reading on first load. */
 body:is([data-natmode="natal"], [data-natmode="solar"], [data-natmode="lunar"]) .nat-pending :is(.rd-jump, .rd-pdf)[hidden] {
   display: block !important;
@@ -2214,6 +2219,7 @@ body[data-view="doc"] .panel { display: none !important; }
           <button type="button" data-s="syn">Синастрия</button>
           <button type="button" data-s="comp">Композит</button>
         </div>
+        <button type="button" class="pill natal-birth-action" id="natEdit" aria-controls="birthForm">Изменить данные</button>
         <button type="button" class="pill rd-jump" id="natReadJump" hidden>Расшифровка ↓</button>
         <button type="button" class="pill rd-pdf" id="natPdf" hidden title="Круг и вся расшифровка одним файлом; в натальной карте — ещё узлы, Плутон и астероиды">Скачать PDF</button>
         <button type="button" class="pill chart-save" id="natSave" hidden>Сохранить карту</button>
@@ -2322,7 +2328,7 @@ body[data-view="doc"] .panel { display: none !important; }
             <button type="button" class="pill" id="wzIn" aria-label="Приблизить" title="Приблизить (+)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10M8 3v10"/></svg></button>
             <button type="button" class="pill" id="wzFit" title="Показать весь круг (0)" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/></svg>Весь круг</button>
           </div>
-          <figcaption>Нажмите на планету в круге или в таблице, чтобы выделить её аспекты. Приближайте кнопками, щипком, Ctrl + колесом мыши или двойным щелчком; приближенный круг можно перетаскивать.</figcaption>
+          <figcaption>Нажмите на планету в круге или в таблице, чтобы выделить её аспекты. <span id="natAxisHint" hidden>На круге также можно выбрать ASC или DSC. Кольцо обозначает соединение планеты с осью.</span> Приближайте кнопками, щипком, Ctrl + колесом мыши или двойным щелчком; приближенный круг можно перетаскивать.</figcaption>
         </figure>
         <div class="nat-side">
           <section class="nat-card"><h3>Планеты и точки</h3><div class="nat-scroll"><table class="nat-table" id="natPlanets"></table></div></section>
@@ -2612,6 +2618,7 @@ body[data-view="doc"] .panel { display: none !important; }
           <small>Границы: <a href="https://github.com/evansiroky/timezone-boundary-builder">Timezone Boundary Builder</a>, <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a> (<a href="https://opendatacommons.org/licenses/odbl/1-0/">ODbL</a>). <a href="https://github.com/vsemvamdam/astrocartography/tree/main/assets/tz-polygons-2026d">Файлы границ</a>.</small>
         </div>
         <p class="status" id="status" role="alert" hidden></p>
+        <button type="button" class="pill wide-row natal-birth-action" id="natReturn" aria-controls="natalView">Вернуться к карте</button>
       </form>
     </section>
 
@@ -2814,14 +2821,14 @@ addEventListener('DOMContentLoaded', function () {
 <script src="js/tz-history.js?v=20261203accuracy"></script>
 <script src="js/acg-core.js?v=20261203accuracy"></script>
 <script src="js/meanings.js?v=20261104u"></script>
-<script src="js/natal.js?v=20261203accuracy"></script>
+<script src="js/natal.js?v=20261210axes"></script>
 <script src="js/features.js?v=20261203accuracy"></script>
 <script src="js/horary.js?v=20261107qa"></script>
-<script src="js/interpret.js?v=20261118plain"></script>
+<script src="js/interpret.js?v=20261210axes"></script>
 <script src="js/celebs.js?v=20261104u"></script>
 <script src="js/pdf-export.js?v=20261118tg"></script>
 <script src="js/child.js?v=20261118b"></script>
-<script src="js/natal-view.js?v=20261203natalsave"></script>
+<script src="js/natal-view.js?v=20261210axes"></script>
 <script src="js/ascendent-view.js?v=20261203savepicker"></script>
 <script src="js/cycles.js?v=20261113psy2"></script>
 <script src="js/tools-view.js?v=20261203accuracy"></script>

@@ -183,7 +183,7 @@
       const A = points[i], B = points[j];
       if (A.noAspects || B.noAspects) continue;
       if ((A.id === 'Node' && B.id === 'SNode') || (A.id === 'SNode' && B.id === 'Node')) continue;
-      if ((A.id === 'ASC' && B.id === 'MC') || (A.id === 'MC' && B.id === 'ASC')) continue;
+      if (A.angle && B.angle) continue;
       const sep = Math.abs(n180(B.lon - A.lon));
       let best = null;
       for (const asp of ASPECTS) {
@@ -237,6 +237,7 @@
       { id: 'ASC', ru: 'Асцендент', glyph: 'ASC', lon: H.asc, angle: true },
       { id: 'MC', ru: 'Середина неба', glyph: 'MC', lon: H.mc, angle: true },
     ];
+    if (opts.descendant) angles.push({ id: 'DSC', ru: 'Десцендент', glyph: 'DSC', lon: n360(H.asc + 180), angle: true });
     const aspPoints = pts.filter((p) => !p.noAspects && (opts.points ? opts.points(p.id) : true)).concat(opts.anglesAspects === false ? [] : angles);
     const aspects = computeAspects(aspPoints, !!opts.minor);
     for (const p of pts) p.dign = p.planet ? dignity(p.id, p.sign) : [];
