@@ -822,7 +822,7 @@
   const EL_HI = ['энергия, энтузиазм, вдохновение и желание действовать', 'практичность, надёжность и умение доводить дело до результата', 'общительность, идеи и лёгкость в контактах', 'чувствительность, интуиция и глубина переживаний'];
   const EL_LO = ['не хватает азарта и веры в себя; их дают движение, спорт и смелые шаги', 'трудно с режимом и практическими делами; помогают привычки и простой порядок', 'трудно смотреть на вещи со стороны и объяснять свои чувства; помогают разговоры и книги', 'трудно понимать свои и чужие эмоции; помогают близкие люди и творчество'];
   const CR = ['кардинальный: вы начинаете и ведёте за собой', 'фиксированный: вы удерживаете и доводите до конца', 'мутабельный: вы приспосабливаетесь и легко меняетесь'];
-  const ANG_N = { ASC: 'заметно во внешности, манере держаться и первом впечатлении', MC: 'влияет на карьеру, цели и репутацию' };
+  const ANG_N = { ASC: 'заметно во внешности, манере держаться и первом впечатлении', DSC: 'проявляется в партнёрстве и близких отношениях', MC: 'влияет на карьеру, цели и репутацию' };
   const LUM = { Sun: 'воля и характер', Moon: 'чувства и потребности' };
 
   function natal(nat) {
@@ -856,7 +856,7 @@
     });
     const angles = nat.aspects.filter((x) => x.asp.major && ((x.A.angle && ORDER.includes(x.B.id)) || (x.B.angle && ORDER.includes(x.A.id))) && x.orb <= 5).map((x) => {
       const ang = x.A.angle ? x.A : x.B, pl = x.A.angle ? x.B : x.A;
-      return { x, w: x.orb + 0.5, it: { id: pl.id, asp: x.asp, tone: x.asp.kind, head: `${pl.ru} ${x.asp.ru.toLowerCase()} ${ang.id === 'ASC' ? 'Асцендент' : 'MC'}`, text: `${cap(LUM[pl.id] || FN[pl.id])} — это ${ANG_N[ang.id]}. ${TONE_NATAL[x.asp.a] || ''} Орб ${x.orb.toFixed(1).replace('.', ',')}°.` } };
+      return { x, w: x.orb + 0.5, it: { id: pl.id, asp: x.asp, tone: x.asp.kind, head: `${pl.ru} ${x.asp.ru.toLowerCase()} ${ang.id === 'MC' ? 'MC' : ang.ru}`, text: `${cap(LUM[pl.id] || FN[pl.id])} — это ${ANG_N[ang.id]}. ${TONE_NATAL[x.asp.a] || ''} Орб ${x.orb.toFixed(1).replace('.', ',')}°.` } };
     });
     const pl = planetAspects(nat, 6).map((x) => ({ x, w: x.orb - (x.A.lum || x.B.lum ? 1 : 0), it: { id: x.A.id, id2: x.B.id, asp: x.asp, tone: x.asp.kind, head: `${x.A.ru} ${x.asp.ru.toLowerCase()} ${x.B.ru}`, text: `${cap(PAIR[pairKey(x.A.id, x.B.id)])}. ${TONE_NATAL[x.asp.a] || ''} Орб ${x.orb.toFixed(1).replace('.', ',')}°.` } }));
     out.push({

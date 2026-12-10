@@ -66,6 +66,8 @@
     return true;
   };
   const partnerName = () => (app.state.partner && app.state.partner.name) || 'Партнёр';
+  const isHorizon = (id) => id === 'ASC' || id === 'DSC';
+  const horizonEnabled = (o) => o.mode === 'natal' && o.angles;
 
   /* ------------------------------ formatting ------------------------------ */
   // degrees, minutes and seconds within the sign (truncated like Sotis, never rounded up into the next sign)
@@ -186,6 +188,7 @@
 
   function renderWheel() {
     const L = outer ? LAY2 : LAY1;
+    const showHorizon = horizonEnabled(opts());
     const o = [];
     o.push(`<circle cx="${C}" cy="${C}" r="${R_OUT}" class="w-ring-out"/>`);
     o.push(`<circle cx="${C}" cy="${C}" r="${R_ZIN}" class="w-inner"/>`);
@@ -218,16 +221,28 @@
     for (const [lon, lab] of [[natal.asc, 'ASC'], [natal.mc, 'MC'], [natal.asc + 180, 'DSC'], [natal.mc + 180, 'IC']]) {
       o.push(line(xy(lon, R_OUT), xy(lon, R_OUT + 16), 'w-axis'));
       const t = xy(lon, R_OUT + 36);
-      o.push(`<text x="${f1(t[0])}" y="${f1(t[1])}" class="w-axlab">${lab}</text>`);
+      const label = `<text x="${f1(t[0])}" y="${f1(t[1])}" class="w-axlab">${lab}</text>`;
+      if (showHorizon && isHorizon(lab)) {
+        const name = natal.angles.find((p) => p.id === lab).ru;
+        o.push(`<g class="w-pt${hl === lab ? ' on' : ''}" data-id="${lab}" tabindex="0" role="button" aria-label="${name} (${lab}), аспекты" aria-pressed="${hl === lab}">
+          <rect x="${f1(t[0] - 35)}" y="${f1(t[1] - 35)}" width="70" height="70" rx="14" class="w-hit"/>${label}</g>`);
+      } else o.push(label);
     }
     // aspects: within the chart, or between the two charts in synastry
     const asp = [];
     for (const x of outer ? cross : natal.aspects) {
-      if (x.asp.a === 0) continue;
+      const conj = x.asp.a === 0;
+      if (conj && !(showHorizon && (isHorizon(x.A.id) || isHorizon(x.B.id)))) continue;
       const dim = hl && x.A.id !== hl && x.B.id !== hl;
       const k = x.asp.kind;
       const w = Math.max(0.8, 3 * (1 - x.orb / x.maxOrb)) + (k === 'minor' ? 0 : 0.6);
-      asp.push(line(xy(x.A.lon, L.hin), xy(x.B.lon, L.hin), `w-asp w-asp-${k}${dim ? ' dim' : ''}`, ` stroke-width="${w.toFixed(2)}" style="--sw:${w.toFixed(2)}px"`));
+      const a = xy(x.A.lon, L.hin), b = xy(x.B.lon, L.hin);
+      const cls = `w-asp w-asp-${k}${dim ? ' dim' : ''}`;
+      asp.push(line(a, b, cls, ` stroke-width="${w.toFixed(2)}" style="--sw:${w.toFixed(2)}px"`));
+      if (conj) {
+        // Even an exact conjunction (a zero-length chord) needs a visible mark.
+        asp.push(`<circle cx="${f1((a[0] + b[0]) / 2)}" cy="${f1((a[1] + b[1]) / 2)}" r="9" class="${cls}" style="--sw:3px"/>`);
+      }
     }
     o.push(`<g>${asp.join('')}</g>`);
     // inner planets (the main chart)
@@ -1059,6 +1074,8 @@
     const q = opts();
     $('natAspMode').querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String((b.dataset.m === 'minor') === !!q.minor)));
     $('natPts').querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(!!q[b.dataset.p])));
+    $('natPts').querySelector('[data-p="angles"]').textContent = q.mode === 'natal' ? 'Аспекты к ASC, DSC и MC' : 'Аспекты к ASC и MC';
+    $('natAxisHint').hidden = !horizonEnabled(q);
     $('natMode').querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.m === q.mode)));
     $('natSyn').querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.s === q.syn)));
     $('natSyn').hidden = q.mode !== 'synastry';
@@ -1071,6 +1088,14 @@
   }
   function initControls() {
     initZoom();   // before the wheel's click handler: a drag's closing click is swallowed first
+    $('natEdit').addEventListener('click', () => {
+      $('bDate').focus({ preventScroll: true });
+      $('hBirth').scrollIntoView({ block: 'start' });
+    });
+    $('natReturn').addEventListener('click', () => {
+      $('natEdit').focus({ preventScroll: true });
+      $('natEdit').scrollIntoView({ block: 'start' });
+    });
     $('natPdf').addEventListener('click', downloadPdf);
     $('natSave').addEventListener('click', () => {
       if ($('natSave').hidden || !canSaveNatal()) return;
@@ -1104,7 +1129,14 @@
     // highlight a point's aspects from the wheel or the tables
     const pick = (id) => { const next = hl === id ? null : id; if (next === hl) return; hl = next; renderWheel(); renderPlanets(); renderAspects(); };
     $('wheel').addEventListener('click', (e) => { const el = e.target.closest('[data-id]'); pick(el ? el.dataset.id : null); });
-    $('wheel').addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset.id) { e.preventDefault(); pick(e.target.dataset.id); } });
+    $('wheel').addEventListener('keydown', (e) => {
+      const id = e.target.dataset.id;
+      if ((e.key === 'Enter' || e.key === ' ') && id) {
+        e.preventDefault();
+        pick(id);
+        $('wheel').querySelector(`[data-id="${id}"]`).focus({ preventScroll: true });
+      }
+    });
     for (const id of ['natPlanets', 'natPartner']) $(id).addEventListener('click', (e) => { const tr = e.target.closest('tr[data-id]'); if (tr) pick(tr.dataset.id); });
   }
   function changed() { app.save(); update(); }
@@ -1205,7 +1237,7 @@
       clearChart($('pStatus').textContent || 'Проверьте время и место рождения партнёра.');
       return;
     }
-    const natOpts = { house: o.house, minor: o.minor, points: visible, anglesAspects: o.angles };
+    const natOpts = { house: o.house, minor: o.minor, points: visible, anglesAspects: o.angles, descendant: o.mode === 'natal' };
     outer = null; cross = []; solarInfo = null; lunarInfo = null; starInfo = null; natB = null; horInfo = null; likes = null; childInfo = null;
     // the lunar return is read by Konstantin Daragan's method in Placidus houses, the natal chart too
     if (o.mode === 'lunar') natOpts.house = 'P';
@@ -1270,7 +1302,7 @@
       }
     }
     if (!natal) { clearChart(ANGLE_ERROR); return; }
-    if (hl && !natal.points.some((p) => p.id === hl) && !(outer && outer.some((p) => p.id === hl))) hl = null;
+    if (hl && !natal.points.some((p) => p.id === hl) && !(outer && outer.some((p) => p.id === hl)) && !(horizonEnabled(o) && isHorizon(hl))) hl = null;
     $('natBalanceCard').hidden = !!outer || o.mode === 'horary';
     $('natalView').classList.toggle('child-empty', o.mode === 'child' && !childInfo);
     if (K) renderChild();
