@@ -91,9 +91,9 @@ with sync_playwright() as pw:
 
     load()
     assert ev("""async () => {
-      const original = TzPolygons.lookup;
+      const original = window.TzPolygons;
       let complete;
-      TzPolygons.lookup = () => new Promise(resolve => { complete = resolve; });
+      window.TzPolygons = { ...original, lookup: () => new Promise(resolve => { complete = resolve; }) };
       try {
         const pending = ACG_APP.loadChart({date:'1990-03-12', time:'09:15',
           place:{name:'Координаты',lat:38.881,lon:-7.162,source:'coordinates'}});
@@ -106,7 +106,7 @@ with sync_playwright() as pw:
         return held.time==='08:00' && held.place.tz==='Europe/London'
           && newer === true && obsolete === false && final.time==='10:00'
           && final.place.tz==='Asia/Tokyo';
-      } finally { TzPolygons.lookup = original; }
+      } finally { window.TzPolygons = original; }
     }""")
     print("PASS stale polygon lookup cannot save over the newer confirmed chart")
 
