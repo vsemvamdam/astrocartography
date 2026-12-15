@@ -72,9 +72,8 @@
   /* ------------------------------ formatting ------------------------------ */
   // degrees, minutes and seconds within the sign (truncated like Sotis, never rounded up into the next sign)
   function pos(lon) {
-    const L = n360(lon), sign = Math.floor(L / 30), totalSec = Math.floor((L - sign * 30) * 3600 + 1e-6);
-    const deg = Math.floor(totalSec / 3600), min = Math.floor(totalSec / 60) % 60, sec = totalSec % 60;
-    return { deg, min, sec, glyph: ACG.SIGNS[sign][0], name: ACG.SIGNS[sign][1], text: `${deg}°${pad(min)}′` };
+    const { deg, min, sec, glyph, name } = ACG.zodiacPosition(lon);
+    return { deg, min, sec, glyph, name, text: `${deg}°${pad(min)}′` };
   }
   const orbText = (d) => { let deg = Math.floor(d), min = Math.round((d - deg) * 60); if (min === 60) { deg++; min = 0; } return `${deg}°${pad(min)}′`; };
   const dm = (v) => { const a = Math.abs(v), d = Math.floor(a), m = Math.round((a - d) * 60); return m === 60 ? `${d + 1}°00′` : `${d}°${pad(m)}′`; };
@@ -220,10 +219,11 @@
     }
     for (const [lon, lab] of [[natal.asc, 'ASC'], [natal.mc, 'MC'], [natal.asc + 180, 'DSC'], [natal.mc + 180, 'IC']]) {
       o.push(line(xy(lon, R_OUT), xy(lon, R_OUT + 16), 'w-axis'));
-      const t = xy(lon, R_OUT + 36);
+      const closeToHorizon = !isHorizon(lab) && Math.min(Math.abs(n180(lon - natal.asc)), Math.abs(n180(lon - natal.asc - 180))) < 10;
+      const t = xy(lon, closeToHorizon ? R_OUT - 20 : R_OUT + 36);
       const label = `<text x="${f1(t[0])}" y="${f1(t[1])}" class="w-axlab">${lab}</text>`;
       if (showHorizon && isHorizon(lab)) {
-        const name = natal.angles.find((p) => p.id === lab).ru;
+        const name = lab === 'ASC' ? 'Асцендент' : 'Десцендент';
         o.push(`<g class="w-pt${hl === lab ? ' on' : ''}" data-id="${lab}" tabindex="0" role="button" aria-label="${name} (${lab}), аспекты" aria-pressed="${hl === lab}">
           <rect x="${f1(t[0] - 35)}" y="${f1(t[1] - 35)}" width="70" height="70" rx="14" class="w-hit"/>${label}</g>`);
       } else o.push(label);
@@ -282,6 +282,9 @@
       }
     }
     $('wheel').innerHTML = o.join('');
+    const controls = $('natAxisControls');
+    controls.hidden = !showHorizon;
+    controls.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(hl === b.dataset.axis)));
   }
 
   /* --------------------------------- zoom --------------------------------- */
@@ -463,13 +466,21 @@
 
   function renderHouses() {
     const rows = [];
+    const axes = [[1, 'ASC', natal.asc], [4, 'IC', natal.mc + 180], [7, 'DSC', natal.asc + 180], [10, 'MC', natal.mc]];
+    const separate = [];
     for (let h = 1; h <= 12; h++) {
-      const s = Math.floor(n360(natal.cusps[h]) / 30);
-      const rul = N.RULERS[s].map((id) => `<span style="color:${BODY[id].color}" title="${BODY[id].ru}">${g(BODY[id].glyph)}</span>`).join(' ');
-      const lab = h === 1 ? ' <small>ASC</small>' : h === 4 ? ' <small>IC</small>' : h === 7 ? ' <small>DSC</small>' : h === 10 ? ' <small>MC</small>' : '';
-      rows.push(`<tr><td class="hs">${RN[h]}${lab}</td><td class="ps">${signCell(natal.cusps[h])}</td><td class="ru">${rul}</td></tr>`);
+      const lng = natal.cusps[h], sign = ACG.zodiacPosition(lng).sign;
+      const rul = N.RULERS[sign].map((id) => `<span style="color:${BODY[id].color}" title="${BODY[id].ru}">${g(BODY[id].glyph)}</span>`).join(' ');
+      const coincident = axes.filter(([, , lon]) => Math.abs(n180(lon - lng)) <= 1e-10);
+      const lab = coincident.map(([, id]) => ` <small>${id}</small>`).join('');
+      rows.push(`<tr><td class="hs">${RN[h]}${lab}</td><td class="ps">${signCell(lng)}</td><td class="ru">${rul}</td></tr>`);
     }
-    $('natHouses').innerHTML = `<thead><tr><th>Дом</th><th>Куспид</th><th>Управитель</th></tr></thead><tbody>${rows.join('')}</tbody>`;
+    for (const [, id, lon] of axes) {
+      if (!natal.cusps.slice(1).some((c) => Math.abs(n180(lon - c)) <= 1e-10)) {
+        separate.push(`<tr><th scope="row" class="hs">${id}</th><td class="ps" colspan="2">${signCell(lon)}</td></tr>`);
+      }
+    }
+    $('natHouses').innerHTML = `<thead><tr><th>Дом</th><th>Куспид</th><th>Управитель</th></tr></thead><tbody>${rows.join('')}</tbody>${separate.length ? `<tbody class="nat-axis-positions"><tr><th colspan="3">Отдельные положения осей</th></tr>${separate.join('')}</tbody>` : ''}`;
   }
 
   const aspItem = (x, nameA, nameB) => `
@@ -1058,8 +1069,12 @@
     $('natH').textContent = mode === 'child' ? 'Гороскоп ребёнка' : mode === 'solar' ? 'Соляр' : mode === 'lunar' ? 'Лунар' : mode === 'stars' ? 'Звёзды' : mode === 'synastry' ? 'Совместимость' : mode === 'horary' ? 'Хорар' : 'Натальная карта';
     $('natTitle').textContent = title;
     $('natSub').textContent = sub;
-    const note = mode === 'child' && (!childInfo || !childInfo.k.time) ? (childInfo ? 'Время рождения не указано: круг построен на 12:00, поэтому дома и Асцендент условные, а положение Луны примерное. В расшифровке они не используются.' : '') : mode === 'synastry' && !natB ? 'Добавьте данные партнёра в панели слева (на телефоне — ниже), чтобы увидеть синастрию и композит.'
+    let note = mode === 'child' && (!childInfo || !childInfo.k.time) ? (childInfo ? 'Время рождения не указано: круг построен на 12:00, поэтому дома и Асцендент условные, а положение Луны примерное. В расшифровке они не используются.' : '') : mode === 'synastry' && !natB ? 'Добавьте данные партнёра в панели слева (на телефоне — ниже), чтобы увидеть синастрию и композит.'
       : mode === 'stars' && !starInfo ? (CL && CL.failed() ? 'Не удалось загрузить карты звёзд. Проверьте интернет и обновите страницу.' : 'Загружаем карты звёзд…') : mode === 'horary' ? '' : mode === 'natal' && st.example ? 'Это карта текущего момента. Введите свои дату, время и город в панели слева (на телефоне — ниже), чтобы увидеть свою натальную карту.' : natal.note;
+    const withinSign = n360(natal.asc) % 30;
+    if (mode === 'natal' && !st.example && Math.min(withinSign, 30 - withinSign) * 60 <= 5) {
+      note = [note, 'ASC и DSC близки к границе знака. Небольшое изменение времени рождения или расчёта может изменить указанный знак.'].filter(Boolean).join(' ');
+    }
     $('natNote').textContent = note || '';
     $('natNote').hidden = !note;
   }
@@ -1092,7 +1107,8 @@
       $('bDate').focus({ preventScroll: true });
       $('hBirth').scrollIntoView({ block: 'start' });
     });
-    $('natReturn').addEventListener('click', () => {
+    $('natReturn').addEventListener('click', async () => {
+      if (!await app.finishBirthEdit()) return;
       $('natEdit').focus({ preventScroll: true });
       $('natEdit').scrollIntoView({ block: 'start' });
     });
@@ -1128,6 +1144,10 @@
     $('solHome').addEventListener('click', () => { solarOpts().place = null; changed(); syncSolarControls(); });
     // highlight a point's aspects from the wheel or the tables
     const pick = (id) => { const next = hl === id ? null : id; if (next === hl) return; hl = next; renderWheel(); renderPlanets(); renderAspects(); };
+    $('natAxisControls').addEventListener('click', (e) => {
+      const button = e.target.closest('button[data-axis]');
+      if (button && app.birthReady()) pick(button.dataset.axis);
+    });
     $('wheel').addEventListener('click', (e) => { const el = e.target.closest('[data-id]'); pick(el ? el.dataset.id : null); });
     $('wheel').addEventListener('keydown', (e) => {
       const id = e.target.dataset.id;

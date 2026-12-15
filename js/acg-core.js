@@ -477,20 +477,26 @@
   }
 
   /* ---------------------------- formatting --------------------------- */
+  // Snap only machine-scale noise at an exact sign boundary, then cut
+  // consistently for sign labels, whole-sign houses and displayed degrees.
+  function zodiacPosition(elon) {
+    let L = elon >= 0 && elon < 360 ? elon : norm360(elon);
+    const boundary = 30 * Math.round(L / 30);
+    if (Math.abs(boundary - L) <= 1e-10) L = boundary % 360;
+    const sign = Math.floor(L / 30), within = L - 30 * sign;
+    const total = Math.min(107999, Math.floor(within * 3600 + 1e-8));
+    return { lon: L, sign, deg: Math.floor(total / 3600),
+      min: Math.floor(total / 60) % 60, sec: total % 60,
+      glyph: SIGNS[sign][0], name: SIGNS[sign][1] };
+  }
   function formatZodiac(elon) {
-    const L = norm360(elon);
-    let sign = Math.floor(L / 30);
-    let deg = Math.floor(L - sign * 30);
-    // cut, not rounded: the way the natal tables, Sotis and astro.com show positions
-    let min = Math.floor(((L - sign * 30) - deg) * 60 + 1e-9);
-    if (min === 60) { min = 0; deg += 1; }
-    if (deg === 30) { deg = 0; sign = (sign + 1) % 12; }
-    return { deg, min, glyph: SIGNS[sign][0], name: SIGNS[sign][1] };
+    const { deg, min, glyph, name } = zodiacPosition(elon);
+    return { deg, min, glyph, name };
   }
 
   root.ACG = {
     BODIES, ANGLES, SIGNS, ASPECTS, LAT_LIMIT, norm180, norm360, eclToEq,
-    tzOffsetMin, tzOffsetSeconds, localToUtc, resolveLocalTime, timeZoneVersion, isTimeZone, computeChart, computeLines, linesNear, hav, formatZodiac,
+    tzOffsetMin, tzOffsetSeconds, localToUtc, resolveLocalTime, timeZoneVersion, isTimeZone, computeChart, computeLines, linesNear, hav, formatZodiac, zodiacPosition,
     computeAspectLines, computeParans, computeDynamic, distToMeridianKm, distToCurveKm,
     meanNodeLon, trueNodeLon, chironGeo, tableGeo,
   };

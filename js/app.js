@@ -1153,22 +1153,44 @@
   let recomputeTimer = 0;
   let birthRevision = 0;
   let partnerRevision = 0;
-  let coordinateInvalid = false;
-  const schedule = () => { ++birthRevision; clearTimeout(recomputeTimer); recomputeTimer = setTimeout(recompute, 100); };
+  let coordinateInvalid = false, coordinatesPending = false;
+  let draftPlace = state.place, draftChoice = state.birthChoice, birthEdited = false;
+  let birthPending = true;
+  const draftNoticeKey = STORE + ':unconfirmed-birth';
+  const restoredDraft = () => {
+    if (pdfPreview) return false;
+    try { return sessionStorage.getItem(draftNoticeKey) === '1'; } catch { return false; }
+  };
+  const rememberDraft = (pending) => {
+    if (pdfPreview) return;
+    try {
+      if (pending) sessionStorage.setItem(draftNoticeKey, '1');
+      else sessionStorage.removeItem(draftNoticeKey);
+    } catch { /* optional recovery notice */ }
+  };
+  const draftChange = () => {
+    ++birthRevision;
+    birthEdited = birthPending = true;
+    $('natReturn').disabled = true;
+    $('birthRestore').hidden = true;
+    $('birthCancel').hidden = false;
+    rememberDraft(true);
+  };
+  const schedule = () => { draftChange(); clearTimeout(recomputeTimer); recomputeTimer = setTimeout(recompute, 100); };
   for (const el of [bDate, bTime]) {
-    const edit = () => { state.birthChoice = null; userEdited(); schedule(); };
+    const edit = () => { draftChoice = null; schedule(); };
     el.addEventListener('input', edit);
     el.addEventListener('change', edit);
   }
   $('manualTz').addEventListener('change', (e) => {
     $('manualOffset').hidden = !e.target.checked;
-    state.manualOffset = null; state.offsetSeconds = null; state.birthChoice = null;
+    draftChoice = null; draftChange();
     // Do not assume UTC+0, even when the previous calculation had no offset.
     $('manualOffset').value = e.target.checked && currentOffset != null ? offsetText(Math.round(currentOffset * 60)) : '';
     if (e.target.checked) $('manualOffset').focus();
-    userEdited(); recompute();
+    recompute();
   });
-  $('manualOffset').addEventListener('input', () => { state.birthChoice = null; userEdited(); schedule(); });
+  $('manualOffset').addEventListener('input', () => { draftChoice = null; schedule(); });
 
   // Labelled catalogue cities have an explicit zone. Raw coordinates, including old numeric
   // saved place labels, are always looked up by polygon; no nearby city's zone is copied.
@@ -1279,6 +1301,8 @@
   }
   const coordFields = [['bLat', 90, 'lat'], ['bLon', 180, 'lon']];
   function editCoordinates() {
+    coordinatesPending = false;
+    draftChange();
     const coords = {};
     for (const [id, max, key] of coordFields) {
       const field = $(id), v = parseCoord(field.value, max);
@@ -1290,20 +1314,21 @@
     setPlace({ ...coords, name: `${num(coords.lat, 2)}°, ${num(coords.lon, 2)}°`, country: '', tz: null, source: 'coordinates' });
   }
   for (const [id] of coordFields) {
+    $(id).addEventListener('input', () => { coordinatesPending = true; schedule(); });
     $(id).addEventListener('change', editCoordinates);
     $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $(id).blur(); } });
   }
 
   function setPlace(p) {
-    coordinateInvalid = false; $('bLat').removeAttribute('aria-invalid'); $('bLon').removeAttribute('aria-invalid');
-    state.place = p; state.birthChoice = null;
+    coordinateInvalid = coordinatesPending = false; $('bLat').removeAttribute('aria-invalid'); $('bLon').removeAttribute('aria-invalid');
+    draftPlace = p; draftChoice = null;
     bPlace.value = placeLabel(p);
-    userEdited();
+    draftChange();
     recompute();
   }
 
   // City search with suggestions, reused by every place field on the page
-  function makePlaceSearch(input, list, current, onChoose, { autoPick = true } = {}) {
+  function makePlaceSearch(input, list, current, onChoose, { autoPick = true, onEdit = null } = {}) {
     let items = [], idx = -1;
     const label = () => (current() ? placeLabel(current()) : '');
     const opt = (i) => `${input.id}-o${i}`;
@@ -1333,9 +1358,12 @@
     }
     input.setAttribute('role', 'combobox'); input.setAttribute('aria-autocomplete', 'list'); input.setAttribute('aria-controls', list.id);
     input.setAttribute('aria-expanded', 'false');
-    input.addEventListener('focus', () => input.select());
-    input.addEventListener('input', render);
+    input.addEventListener('focus', () => { input.select(); if (onEdit && input.value.trim() !== label()) render(); });
+    input.addEventListener('input', () => { render(); if (onEdit) onEdit(); });
     input.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && onEdit && input.value !== label()) {
+        list.hidden = true; input.setAttribute('aria-expanded', 'false'); input.value = label(); onEdit(); return;
+      }
       if (list.hidden) return;
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault();
@@ -1344,7 +1372,7 @@
         const cur = $(opt(idx)); if (cur) cur.scrollIntoView({ block: 'nearest' });
         input.setAttribute('aria-activedescendant', opt(idx));
       } else if (e.key === 'Enter') { e.preventDefault(); pick(idx); }
-      else if (e.key === 'Escape') { list.hidden = true; input.value = label(); }
+      else if (e.key === 'Escape') { list.hidden = true; input.setAttribute('aria-expanded', 'false'); input.value = label(); if (onEdit) onEdit(); }
     });
     list.addEventListener('pointerdown', (e) => { const li = e.target.closest('li[data-i]'); if (li) { e.preventDefault(); pick(+li.dataset.i); } });
     // leaving the field after typing a new town (the keyboard's "Done", a tap elsewhere) takes the first
@@ -1358,7 +1386,13 @@
     }, 150));
     input.value = label();
   }
-  makePlaceSearch(bPlace, sug, () => state.place, setPlace);
+  makePlaceSearch(bPlace, sug, () => draftPlace, setPlace, { autoPick: false, onEdit: schedule });
+  $('birthCancel').addEventListener('click', () => {
+    birthEdited = false;
+    const saved = state.place;
+    loadChart(currentBirth(), { edited: false });
+    if (saved) $('bDate').focus({ preventScroll: true });
+  });
   $('birthForm').addEventListener('submit', (e) => e.preventDefault());
 
   /* ------------------------------ angle chips ----------------------------- */
@@ -1661,7 +1695,7 @@
   }
   function clearBirth(message) {
     chart = null; dyn = null; currentOffset = null; lastConv = null;
-    $('tzName').textContent = state.place?.tz || 'Не определён';
+    $('tzName').textContent = draftPlace?.tz || 'Не определён';
     $('tzOffset').textContent = '—'; $('utcOut').textContent = '—'; $('tzNote').hidden = true;
     $('mhDate').textContent = ''; $('mhMeta').textContent = '';
     $('bestList').replaceChildren();
@@ -1669,6 +1703,7 @@
       $(id).textContent = message;
       $(id).hidden = false;
     }
+    $('natReturn').disabled = true;
     document.body.classList.add('birth-unresolved');
     showStatus(message);
     redrawBirth();
@@ -1678,28 +1713,69 @@
     clearTimeout(recomputeTimer);
     const ticket = ++birthRevision;
     const offset = $('manualTz').checked ? parseOffset($('manualOffset').value) : null;
-    state.date = bDate.value; state.time = bTime.value;
-    state.offsetSeconds = offset; state.manualOffset = offset == null ? null : offset / 60;
-    const d = { date: state.date, time: state.time, place: state.place, offsetSeconds: offset };
+    birthPending = true;
+    $('natReturn').disabled = true;
+    const d = { date: bDate.value, time: bTime.value, place: draftPlace, offsetSeconds: offset };
+    const field = document.activeElement;
+    const form = $('birthForm');
+    const activeField = field && form.contains(field) && field.matches('input:not([type=checkbox])');
+    const viewport = window.visualViewport;
+    const visibleBefore = activeField && field.getBoundingClientRect().bottom >= (viewport?.offsetTop || 0)
+      && field.getBoundingClientRect().top < (viewport?.offsetTop || 0) + (viewport?.height || innerHeight);
+    const keepVisible = (choices = false) => {
+      if (!visibleBefore) return;
+      const target = choices ? $('bTimeChoices').querySelector('button') : field;
+      if (!target) return;
+      const ensure = () => {
+        if (ticket !== birthRevision || document.activeElement !== field || !target.getClientRects().length) return;
+        const rect = target.getBoundingClientRect(), top = viewport?.offsetTop || 0;
+        if (rect.top < top + 8 || rect.bottom > top + (viewport?.height || innerHeight) - 16) {
+          target.scrollIntoView({ block: 'center', behavior: 'instant' });
+        }
+      };
+      ensure(); requestAnimationFrame(() => requestAnimationFrame(ensure));
+    };
+    const fail = (message, choices = false) => {
+      const result = clearBirth(message);
+      keepVisible(choices);
+      return result;
+    };
     $('bTimeChoices').replaceChildren(); $('bTimeChoices').hidden = true;
     if (wantsExtra()) needExtraAsteroids();
-    if (!window.Astronomy) return clearBirth('Не загрузилась астрономическая библиотека. Проверьте интернет и обновите страницу.');
-    if (coordinateInvalid) return clearBirth(birthError(publicError('coordinates')));
+    if (!window.Astronomy) return fail('Не загрузилась астрономическая библиотека. Проверьте интернет и обновите страницу.');
+    const cityPending = bPlace.value.trim() !== placeLabel(draftPlace);
+    if (cityPending) bPlace.setAttribute('aria-invalid', 'true');
+    else bPlace.removeAttribute('aria-invalid');
+    if (cityPending) return fail('Выберите город или координаты из списка. Чтобы вернуть прежние данные, нажмите «Отменить правки».');
+    if (coordinateInvalid || coordinatesPending) return fail(birthError(publicError('coordinates')));
     const finish = (r) => {
       if (ticket !== birthRevision) return false;
-      const P = r.place || state.place;
-      state.place = P;
-      const c = chosenBirth(r, d, state.birthChoice);
+      const P = r.place || draftPlace;
+      draftPlace = P;
+      const c = chosenBirth(r, d, draftChoice);
       $('tzName').textContent = P.tz || 'Не определён';
       if (!c) {
         offerTimeChoices($('bTimeChoices'), r, (option) => {
-          state.birthChoice = { key: birthKey({ ...d, place: P }), utc: option.utc };
+          if (ticket !== birthRevision) return;
+          draftChoice = { key: birthKey({ ...d, place: P }), utc: option.utc };
           recompute();
         });
-        return clearBirth(birthError(r));
+        return fail(birthError(r), r.status === 'ambiguous' || r.status === 'gap');
       }
       const next = ACG.computeChart(c.utc, { node: state.nodeMode });
-      if (!chartAngles(next, P).valid) return clearBirth('В этих координатах и в этот момент Асцендент и дома не определены.');
+      if (!chartAngles(next, P).valid) return fail('В этих координатах и в этот момент Асцендент и дома не определены.');
+      const recovered = !birthEdited && restoredDraft();
+      Object.assign(state, { date: d.date, time: d.time, place: P,
+        offsetSeconds: offset, manualOffset: offset == null ? null : offset / 60, birthChoice: draftChoice || null });
+      if (birthEdited) userEdited();
+      birthEdited = birthPending = false;
+      rememberDraft(false);
+      $('birthCancel').hidden = true;
+      $('natReturn').disabled = false;
+      if (recovered) {
+        $('birthRestore').textContent = 'Восстановлены последние подтверждённые данные' + (offset == null ? '.' : ' с ручным смещением ' + offsetText(offset) + '.');
+        $('birthRestore').hidden = false;
+      }
       currentOffset = c.offsetSeconds / 60;
       lastConv = { ...c, offset: currentOffset, zone: P.tz || null, status: r.status, version: r.version };
       chart = next;
@@ -1721,12 +1797,13 @@
       for (const id of ['natBirthBlocked', 'cityBirthBlocked', 'diaryBirthBlocked']) $(id).hidden = true;
       showStatus('');
       redrawBirth();
+      keepVisible();
       return true;
     };
-    const work = $('manualTz').checked && offset == null ? publicError('manual', state.place) : resolveBirth(d);
+    const work = $('manualTz').checked && offset == null ? publicError('manual', draftPlace) : resolveBirth(d);
     if (work && typeof work.then === 'function') {
-      clearBirth('Определяем часовой пояс по координатам…');
-      return work.then(finish);
+      fail('Определяем часовой пояс по координатам…');
+      return work.then(finish, () => ticket === birthRevision && fail('Не удалось определить часовой пояс. Проверьте координаты или укажите смещение вручную.'));
     }
     return finish(work);
   }
@@ -1739,15 +1816,16 @@
     return conv.status === 'ambiguous' ? 'Применён выбранный вариант повторного местного времени.' : '';
   }
   // Load a saved chart (legacy minute storage is preserved) or apply the calculator choice.
-  function loadChart(d) {
-    coordinateInvalid = false;
+  function loadChart(d, { edited = true } = {}) {
+    coordinateInvalid = coordinatesPending = false;
     $('bLat').removeAttribute('aria-invalid'); $('bLon').removeAttribute('aria-invalid');
     const offset = storedOffset(d);
-    state.date = d.date; state.time = d.time; state.place = d.place;
-    state.offsetSeconds = offset; state.manualOffset = offset == null ? null : offset / 60; state.birthChoice = d.birthChoice || null;
+    draftPlace = d.place; draftChoice = d.birthChoice || null;
     bDate.value = d.date; bTime.value = d.time; bPlace.value = placeLabel(d.place);
-    syncManual('manualTz', 'manualOffset', state);
-    userEdited();
+    bPlace.removeAttribute('aria-invalid'); sug.hidden = true; bPlace.setAttribute('aria-expanded', 'false');
+    syncManual('manualTz', 'manualOffset', { offsetSeconds: offset, manualOffset: offset == null ? null : offset / 60 });
+    birthEdited = edited;
+    if (!edited) { rememberDraft(false); $('birthRestore').hidden = true; }
     const result = recompute();
     fitWorld(); requestDraw();
     return result;
@@ -1771,6 +1849,16 @@
     get partnerChart() { return partnerChart; },
     get partnerConv() { return partnerConv; },
     recompute: () => recompute(),
+    birthReady: () => !birthPending && chart != null,
+    async finishBirthEdit() {
+      if (!$('birthForm').reportValidity()) return false;
+      const view = document.body.dataset.view;
+      const mode = state.natal?.mode;
+      const result = birthPending ? recompute() : chart != null;
+      const ticket = birthRevision;
+      return !!(await result) && ticket === birthRevision && !birthPending
+        && document.body.dataset.view === view && state.natal?.mode === mode;
+    },
     needExtraAsteroids: () => needExtraAsteroids(),
     extraAsteroidsReady,
     cities: CITIES,

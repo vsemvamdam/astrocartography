@@ -315,10 +315,9 @@
       pick(next, { focus: true });
     };
     $('diaryBirthEdit').onclick = () => edit($('diaryBirthSlot').hidden);
-    $('diaryBirthDone').onclick = () => {
-      if (!$('birthForm').reportValidity()) return;
+    $('diaryBirthDone').onclick = async () => {
+      if (!await app.finishBirthEdit() || $('diaryBirthSlot').hidden) return;
       if (app.state.example) { $('bDate').focus(); return; }
-      app.recompute();
       edit(false);
     };
   }
