@@ -37,8 +37,8 @@
     if (Math.abs(rise / norm) <= ANGLE_EPS) return fail('grazing-horizon');
     const flip = rise < 0;
     return {
-      valid: true, reason: null, asc: n360(atan2(y, x) + (flip ? 180 : 0)),
-      mc: mcFor(ramc, eps), flip, polar: Math.abs(phi) >= 90 - eps,
+      valid: true, reason: null, asc: ACG.zodiacPosition(n360(atan2(y, x) + (flip ? 180 : 0))).lon,
+      mc: ACG.zodiacPosition(mcFor(ramc, eps)).lon, flip, polar: Math.abs(phi) >= 90 - eps,
     };
   }
   const lonFromRa = (ra, eps) => n360(atan2(sin(ra), cos(ra) * cos(eps)));     // ecliptic point (β = 0) with this RA
@@ -192,7 +192,7 @@
         if (asp.major && (A.lum || B.lum)) orb += LUMINARY_BONUS;
         if (A.small || B.small) orb = Math.min(orb, asp.major ? 5 : 1.5);
         const d = Math.abs(sep - asp.a);
-        if (d <= orb && (!best || d < best.d)) best = { asp, d, orb };
+        if (d <= orb + 1e-10 && (!best || d < best.d)) best = { asp, d, orb };
       }
       if (!best) continue;
       // applying if the separation is moving toward the exact angle
