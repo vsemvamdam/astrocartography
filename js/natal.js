@@ -35,11 +35,26 @@
     const norm = Math.hypot(x, y);
     if (norm <= ANGLE_EPS) return fail('coincident-horizon');
     if (Math.abs(rise / norm) <= ANGLE_EPS) return fail('grazing-horizon');
-    const flip = rise < 0;
+    const flip = rise < 0, polar = Math.abs(phi) >= 90 - eps;
+    // At either root of rise = 0 the two ends of the axis exchange roles.
+    // Warn within one minute of sidereal rotation, without rounding away a valid angle.
+    let nearGrazing = false;
+    if (polar) {
+      const t = asin(-cos(phi) * cos(eps) / (sin(phi) * sin(eps)));
+      nearGrazing = Math.min(Math.abs(n180(ramc - t)), Math.abs(n180(ramc - (180 - t)))) <= 360.985647 / 1440;
+    }
     return {
       valid: true, reason: null, asc: ACG.zodiacPosition(n360(atan2(y, x) + (flip ? 180 : 0))).lon,
-      mc: ACG.zodiacPosition(mcFor(ramc, eps)).lon, flip, polar: Math.abs(phi) >= 90 - eps,
+      mc: ACG.zodiacPosition(mcFor(ramc, eps)).lon, flip, polar, nearGrazing,
     };
+  }
+  function grazingNote(angles) {
+    if (!angles.nearGrazing) return '';
+    const label = (lon) => {
+      const z = ACG.formatZodiac(lon);
+      return `${z.name} ${z.deg}°${String(z.min).padStart(2, '0')}′`;
+    };
+    return `В пределах минуты от указанного времени эклиптика касается горизонта. ASC и DSC могут поменяться местами (${label(angles.asc)} и ${label(angles.asc + 180)}). Уточните время и координаты рождения.`;
   }
   const lonFromRa = (ra, eps) => n360(atan2(sin(ra), cos(ra) * cos(eps)));     // ecliptic point (β = 0) with this RA
   const decOf = (lam, eps) => asin(sin(eps) * sin(lam));
@@ -123,17 +138,33 @@
       c[4] = n360(c[10] + 180); c[5] = n360(c[11] + 180); c[6] = n360(c[12] + 180);
       c[7] = n360(c[1] + 180); c[8] = n360(c[2] + 180); c[9] = n360(c[3] + 180);
     }
+    note = [note, grazingNote(angles)].filter(Boolean).join(' ');
     return { valid: true, reason: null, cusps: c, asc, mc, used, note };
   }
 
+  // R and C can run backwards beyond the polar circle. The first
+  // quadrant is always shorter than a semicircle on the directed arc.
+  const houseDirection = (cusps) => n180(cusps[4] - cusps[1]) < 0 ? -1 : 1;
   const houseOf = (lam, cusps) => {
+    const dir = houseDirection(cusps);
     for (let h = 1; h <= 12; h++) {
       const a = cusps[h], b = cusps[h === 12 ? 1 : h + 1];
-      const span = n360(b - a), d = n360(lam - a);
+      const span = n360(dir * (b - a)), d = n360(dir * (lam - a));
       if (d < span || (span === 0 && d === 0)) return h;
     }
     return 1;
   };
+
+  // Geometric altitude of the geocentric solar centre. Composite charts
+  // supply only a synthetic ecliptic longitude (zero ecliptic latitude).
+  function sunAboveHorizon(sun, ramc, eps, phi) {
+    if (Number.isFinite(sun.ra) && Number.isFinite(sun.dec)) {
+      return sin(phi) * sin(sun.dec) + cos(phi) * cos(sun.dec) * cos(ramc - sun.ra) > 0;
+    }
+    const lon = sun.elon ?? sun.lon;
+    return cos(phi) * (cos(ramc) * cos(lon) + sin(ramc) * cos(eps) * sin(lon)) +
+      sin(phi) * sin(eps) * sin(lon) > 0;
+  }
 
   /* ---------------------------- extra points ------------------------------ */
   // Mean Black Moon Lilith: mean lunar apogee (Meeus ch. 47 mean perigee + 180°), which lies in the
@@ -230,7 +261,7 @@
     // Chiron and the asteroids go after the nodes and Lilith
     for (const id of ['Chiron', 'Ceres', 'Pallas', 'Juno', 'Vesta', 'Eros', 'Psyche', 'Amor', 'Hygiea', 'Proserpina']) { const k = pts.findIndex((p) => p.id === id); if (k >= 0) pts.push(pts.splice(k, 1)[0]); }
     const sun = pts.find((p) => p.id === 'Sun'), moon = pts.find((p) => p.id === 'Moon');
-    const sunAbove = n360(sun.lon - H.asc) > 180;             // houses 7–12 are above the horizon
+    const sunAbove = sunAboveHorizon(chart.bodies.find((b) => b.id === 'Sun'), ramc, eps, lat);
     const fortune = n360(sunAbove ? H.asc + moon.lon - sun.lon : H.asc + sun.lon - moon.lon);
     add({ id: 'Fortune', ru: 'Парс Фортуны', glyph: '⊗', color: '#D9B56E', lon: fortune, small: true, extra: true, noAspects: !opts.fortuneAspects });
     const angles = [
@@ -247,5 +278,5 @@
     return { ...H, ramc, eps, lat, lon, points: pts, angles, aspects, isDay: sunAbove, elements: el, crosses: cr, rulers: RULERS };
   }
 
-  root.NATAL = { HOUSE_SYSTEMS, ASPECTS, RULERS, EXALT, computeNatal, computeHouses, computeAspects, houseOf, angleStatus, ascFor, mcFor, dignity, lilithLon };
+  root.NATAL = { HOUSE_SYSTEMS, ASPECTS, RULERS, EXALT, computeNatal, computeHouses, computeAspects, houseOf, houseDirection, sunAboveHorizon, angleStatus, grazingNote, ascFor, mcFor, dignity, lilithLon };
 })(typeof window !== 'undefined' ? window : globalThis);

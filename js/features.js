@@ -105,7 +105,7 @@
   }
 
   /* =============================== lunar return ============================== */
-  const moonLon = (t) => A().Ecliptic(A().GeoVector(A().Body.Moon, t, true)).elon;
+  const moonLon = ACG.moonLongitude;
   const MOON_RATE = 13.176358;   // mean motion, degrees a day
   function refineMoon(lon, t) {
     for (let i = 0; i < 40; i++) {
@@ -215,7 +215,7 @@
     const aspects = N.computeAspects(pts.filter((p) => !p.noAspects && (!aspOpts || !aspOpts.points || aspOpts.points(p.id))).concat(aspOpts && aspOpts.angles === false ? [] : angles), aspOpts && aspOpts.minor);
     const el = [0, 0, 0, 0], cr = [0, 0, 0];
     for (const p of pts) if (p.planet) { el[p.sign % 4]++; cr[p.sign % 3]++; }
-    return Object.assign({}, H, { ramc, eps, lat, points: pts, angles, aspects, isDay: n360(pts[0].lon - H.asc) > 180, elements: el, crosses: cr });
+    return Object.assign({}, H, { ramc, eps, lat, points: pts, angles, aspects, isDay: N.sunAboveHorizon(pts.find((p) => p.id === 'Sun'), ramc, eps, lat), elements: el, crosses: cr });
   }
 
   /* ================================== tools ================================= */
@@ -249,7 +249,10 @@
   // Moon void of course: from the Moon's last exact major aspect in a sign until it enters the next sign
   function voidOfCourse(fromUtc, days, planetIds) {
     const Ax = A();
-    const lonOf = (id, ms) => Ax.Ecliptic(Ax.GeoVector(Ax.Body[id], Ax.MakeTime(new Date(ms)), true)).elon;
+    const lonOf = (id, ms) => {
+      const t = Ax.MakeTime(new Date(ms));
+      return id === 'Moon' ? moonLon(t) : Ax.Ecliptic(Ax.GeoVector(Ax.Body[id], t, true)).elon;
+    };
     const H = 3600000, t0 = fromUtc - 3 * 86400000, t1 = fromUtc + days * 86400000 + 3 * 86400000;
     const bisect = (f, a, b) => { let fa = f(a); for (let i = 0; i < 40; i++) { const m = (a + b) / 2, fm = f(m); if ((fa < 0) === (fm < 0)) { a = m; fa = fm; } else b = m; } return (a + b) / 2; };
     // Moon sign ingresses

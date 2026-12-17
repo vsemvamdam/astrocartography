@@ -110,6 +110,42 @@ with sync_playwright() as pw:
     }""")
     print("PASS stale polygon lookup cannot save over the newer confirmed chart")
 
+    # An old labelled catalogue entry can be refreshed without mutating raw
+    # coordinates, user-defined places or an explicit offset in seconds.
+    lagos = dict(name="Лагос", country="Нигерия", lat=6.45, lon=3.39, tz="Europe/Athens")
+    load(lagos, "2026-07-15", "12:00")
+    assert ev("ACG_APP.state.place.tz") == "Africa/Lagos"
+    assert ev("ACG_APP.conv.offsetSeconds") == 3600
+    load(lagos, "2026-07-15", "12:00", 20476)
+    assert ev("ACG_APP.conv.offsetSeconds") == 20476
+    ev("""p => {
+      const v = JSON.parse(localStorage.getItem('acg.v1'));
+      v.place = p;
+      localStorage.setItem('acg.v1', JSON.stringify(v));
+    }""", dict(name="Якуиба", country="Аргентина", lat=-22.03, lon=-63.7,
+               tz="America/La_Paz", source="catalogue"))
+    page.reload(wait_until="domcontentloaded")
+    page.wait_for_function("window.ACG_APP?.chart && ACG_APP.state.place.country === 'Боливия'")
+    assert ev("[ACG_APP.state.place.lat,ACG_APP.state.place.lon,ACG_APP.conv.offsetSeconds]") == [-22.02, -63.68, 20476]
+    assert loc("#bPlace").input_value() == "Якуиба, Боливия"
+    assert ev("p=>ACG_APP.resolvePlace(p).tz", dict(lagos, source="custom")) == "Europe/Athens"
+    assert ev("p=>ACG_APP.resolvePlace(p).tz", dict(lagos, lat=6.451)) == "Europe/Athens"
+    assert ev("""() => ACG_DATA.cityMigrations.every(([i, country, y, x, tz]) => {
+      const city = ACG_APP.cities[i];
+      const p = ACG_APP.resolvePlace({name: city.ru, country: ACG_DATA.countries[country],
+        lat: y/100, lon: x/100, tz: ACG_DATA.tzs[tz], source: 'catalogue'});
+      return p.tz === city.tz && p.lat === city.lat && p.lon === city.lon && p.country === city.c;
+    })""")
+    print("PASS catalogue migrations, saved country, manual UTC and custom places")
+
+    north = dict(name="Мурманск", country="Россия", lat=68.97, lon=33.10, tz="Europe/Moscow")
+    load(north, "2015-05-12", "01:40")
+    page.wait_for_function("document.querySelector('#natNote').textContent.includes('ASC и DSC')")
+    assert "Стрелец" in loc("#natNote").inner_text() and "Близнецы" in loc("#natNote").inner_text()
+    load(moscow, "2024-01-14", "06:29")
+    page.wait_for_function("document.querySelector('#natNote').textContent.includes('Луна близка')")
+    print("PASS polar grazing and lunar boundary notes on the natal chart")
+
     boot("ezhednevnik/")
     load()
     loc("#diaryBirthEdit").click()

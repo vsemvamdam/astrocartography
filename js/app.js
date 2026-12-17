@@ -138,6 +138,20 @@
     return { ru: f[0], en: f[1], c: D.countries[+f[2]], lat, lon: +f[4] / 100, wy: -millerY(lat), tz: D.tzs[+f[5]], pop: +f[6], mz: +f[7] / 10, k: normName(f[0]), ke: normName(f[1] || '') };
   });
 
+  // Refresh only an exact old catalogue identity. A custom point or an
+  // explicit UTC offset is never inferred from the nearest city.
+  const legacyCities = new Map((D.cityMigrations || []).map(([i, country, lat, lon, tz]) => {
+    const city = CITIES[i];
+    return [JSON.stringify([city.ru, lat / 100, lon / 100, D.tzs[tz]]), { city, country: D.countries[country] }];
+  }));
+  function refreshCity(p) {
+    if (!p || (p.source && p.source !== 'catalogue')) return p;
+    const match = legacyCities.get(JSON.stringify([p.name, p.lat, p.lon, p.tz]));
+    if (!match || (p.country && p.country !== match.country)) return p;
+    const c = match.city;
+    return { ...p, country: c.c, lat: c.lat, lon: c.lon, tz: c.tz, source: 'catalogue' };
+  }
+
   // country names from Natural Earth: shown from their own zoom level, under the cities
   const COUNTRY_LABELS = (window.ACG_COUNTRY_LABELS || []).map(([ru, lon, lat, mz, xz, rank]) => ({ ru: ru.toUpperCase(), lon, lat, wy: -millerY(lat), mz: mz + 0.25, xz, rank, country: true }));
   const MAP_LABELS = CITIES.concat(COUNTRY_LABELS).sort((a, b) => a.mz - b.mz);
@@ -256,6 +270,8 @@
     try { localStorage.setItem(STORE, JSON.stringify(state)); } catch (e) { /* ignore */ }
   }
   const state = loadState();
+  state.place = refreshCity(state.place);
+  if (state.partner?.place) state.partner.place = refreshCity(state.partner.place);
   state.dynDate = todayISO;
   const bodyOn = (id) => (state.bodies[id] != null ? state.bodies[id] !== false : !(ACG.BODIES.find((b) => b.id === id) || {}).asteroid);
   const bodyById = (id) => ACG.BODIES.find((b) => b.id === id);
@@ -1220,7 +1236,7 @@
   }
   const coordinateZones = new Map();
   function resolvePlace(p) {
-    if (!needsPolygon(p)) return p;
+    if (!needsPolygon(p)) return refreshCity(p);
     const label = (tz) => ({ ...p, tz, source: 'coordinates' });
     const key = `${p.lat},${p.lon}`;
     if (coordinateZones.has(key)) {
@@ -1263,7 +1279,7 @@
     if (!r.place || !candidate || !Number.isFinite(candidate.utc)) return { asc: null, moon: null };
     const c = ACG.computeChart(candidate.utc, { node: state.nodeMode });
     const angles = chartAngles(c, r.place);
-    return { asc: angles.valid ? angles.asc : null, moon: c.bodies.find((b) => b.id === 'Moon')?.elon ?? null };
+    return { asc: angles.valid ? angles.asc : null, grazingNote: NATAL.grazingNote(angles), moon: c.bodies.find((b) => b.id === 'Moon')?.elon ?? null };
   }
   function offerTimeChoices(el, r, callback) {
     el.replaceChildren();
@@ -1820,8 +1836,8 @@
     coordinateInvalid = coordinatesPending = false;
     $('bLat').removeAttribute('aria-invalid'); $('bLon').removeAttribute('aria-invalid');
     const offset = storedOffset(d);
-    draftPlace = d.place; draftChoice = d.birthChoice || null;
-    bDate.value = d.date; bTime.value = d.time; bPlace.value = placeLabel(d.place);
+    draftPlace = refreshCity(d.place); draftChoice = d.birthChoice || null;
+    bDate.value = d.date; bTime.value = d.time; bPlace.value = placeLabel(draftPlace);
     bPlace.removeAttribute('aria-invalid'); sug.hidden = true; bPlace.setAttribute('aria-expanded', 'false');
     syncManual('manualTz', 'manualOffset', { offsetSeconds: offset, manualOffset: offset == null ? null : offset / 60 });
     birthEdited = edited;

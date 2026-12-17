@@ -16,7 +16,8 @@ async function main() {
   require(js('natal.js'));
   const {ACG, NATAL} = globalThis;
   const input = JSON.parse(fs.readFileSync(0, 'utf8'));
-  const readMoon = (t) => A.Ecliptic(A.GeoVector(A.Body.Moon, t, true)).elon;
+  // Diagnostic at identical TT must use the same lunar model as the chart.
+  const readMoon = ACG.moonLongitude || ((t) => A.Ecliptic(A.GeoVector(A.Body.Moon, t, true)).elon);
 
   function angles(utc, lat, lon, swissDelta) {
     const chart = ACG.computeChart(utc);

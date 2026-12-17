@@ -41,14 +41,15 @@
     $(signId).textContent = p.name;
     $(degreeId).textContent = p.degree;
   }
-  function boundaryNote({ asc, moon }) {
+  function boundaryNote({ asc, moon, grazingNote }) {
     function close(n, margin) {
       if (!Number.isFinite(n)) return false;
       const deg = ACG.norm360(n) % 30;
       return Math.min(deg, 30 - deg) * 60 <= margin + 1e-8;
     }
     const names = [close(asc, ASC_MARGIN) && 'Асцендент', close(moon, MOON_MARGIN) && 'Луна'].filter(Boolean);
-    return names.length ? `Около границы знака: ${names.join(', ')}. Небольшая погрешность времени или расчёта может изменить указанный знак.` : '';
+    const signNote = names.length ? `Около границы знака: ${names.join(', ')}. Небольшая погрешность времени или расчёта может изменить указанный знак.` : '';
+    return [grazingNote, signNote].filter(Boolean).join(' ');
   }
   function resolvedPlaceNote(resolution, candidate) {
     const zone = resolution.zone || resolution.place?.tz;

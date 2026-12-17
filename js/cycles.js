@@ -13,6 +13,7 @@
 
   function lonOf(id, ms) {
     const A = root.Astronomy, t = A.MakeTime(new Date(ms));
+    if (id === 'Moon') return ACG.moonLongitude(t);
     if (id === 'Node') return ACG.trueNodeLon(t);
     if (id === 'Chiron') { const v = ACG.tableGeo('Chiron', t); return v ? A.Ecliptic(v).elon : null; }
     return A.Ecliptic(A.GeoVector(A.Body[id], t, true)).elon;

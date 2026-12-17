@@ -136,7 +136,14 @@
       const east = await locate(lat, -180 + 2 * EDGE / SCALE);
       return west === east ? west : null;
     }
-    return locate(lat, lon);
+    const zone = await locate(lat, lon);
+    // A few civil settlements use a different clock from their enclosing
+    // polygon. Match the exact catalogue point only, never a nearby point,
+    // a missing zone, an ambiguous border, or a changed upstream polygon.
+    for (const [y, x, from, to] of root.ACG_DATA?.cityZoneExceptions || []) {
+      if (zone === from && Math.abs(lat - y / 100) < 1e-10 && Math.abs(lon - x / 100) < 1e-10) return to;
+    }
+    return zone;
   }
 
   root.TzPolygons = Object.freeze({ lookup, version: VERSION });

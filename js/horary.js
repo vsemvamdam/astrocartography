@@ -56,7 +56,10 @@
   /* -------------------------------- motion -------------------------------- */
   const MEAN = { Moon: 13.18, Mercury: 1.383, Venus: 1.2, Sun: 0.9856, Mars: 0.524, Jupiter: 0.083, Saturn: 0.034 };   // mean daily motion
   const MOIETY = { Sun: 8.5, Moon: 6.25, Mercury: 3.5, Venus: 3.5, Mars: 3.75, Jupiter: 6, Saturn: 5 };               // half of Lilly's orbs
-  const lonAt = (id, ms) => A().Ecliptic(A().GeoVector(A().Body[id], A().MakeTime(new Date(ms)), true)).elon;
+  const lonAt = (id, ms) => {
+    const t = A().MakeTime(new Date(ms));
+    return id === 'Moon' ? ACG.moonLongitude(t) : A().Ecliptic(A().GeoVector(A().Body[id], t, true)).elon;
+  };
   const speedAt = (id, ms) => n180(lonAt(id, ms + 0.05 * DAY) - lonAt(id, ms - 0.05 * DAY)) / 0.1;
   const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
   const TARGETS = [0, 60, 90, 120, 180, 240, 270, 300];
@@ -126,7 +129,7 @@
   // a planet within 5° before the next cusp, in the cusp's sign, is read in that house
   function houseFrawley(lon, cusps, houseOf) {
     const h = houseOf(lon, cusps), next = h === 12 ? 1 : h + 1;
-    const gap = n360(cusps[next] - lon);
+    const gap = n360(root.NATAL.houseDirection(cusps) * (cusps[next] - lon));
     return gap <= 5 && signOf(cusps[next]) === signOf(lon) ? { h: next, near: true } : { h, near: false };
   }
   const SIGN_QUAL = (s) => s % 3;    // 0 cardinal, 1 fixed, 2 mutable

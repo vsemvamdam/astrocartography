@@ -13,6 +13,7 @@ Rings/lines are Google-polyline encoded (lat,lon) and joined by spaces.
 Usage: python3 tools/build_data.py <natural-earth-vector/geojson> js/data.js js/map-hi.js
 """
 import json, os, sys, math
+from city_zones import apply_city_zones
 
 NE = sys.argv[1]  # path to natural-earth-vector/geojson
 OUT = sys.argv[2]
@@ -275,6 +276,7 @@ rows.sort(key=lambda r: -r[0])
 res["cities"] = "\n".join(r[1] for r in rows)
 res["countries"] = countries
 res["tzs"] = tzs
+apply_city_zones(res)
 stats["cities"] = (len(rows), len(res["cities"]))
 
 # The build writes TWO files on purpose. land10 and borders10 are only used at deep zoom

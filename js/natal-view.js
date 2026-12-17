@@ -152,9 +152,10 @@
   // regression of a_i − i·s (pool adjacent violators), clamped to the house.
   const K_MIN = 0.55;
   function spread(points, minSep, cusps) {
-    const out = [];
+    const out = [], dir = N.houseDirection(cusps);
     for (let h = 1; h <= 12; h++) {
-      const lo = cusps[h], width = n360(cusps[h === 12 ? 1 : h + 1] - lo);
+      const next = cusps[h === 12 ? 1 : h + 1];
+      const lo = dir > 0 ? cusps[h] : next, width = n360(dir * (next - cusps[h]));
       const list = points.filter((p) => N.houseOf(p.lon, cusps) === h)
         .map((p) => ({ p, a: lo + n360(p.lon - lo) })).sort((x, y) => x.a - y.a);
       const n = list.length;
@@ -214,7 +215,8 @@
       const cu = natal.cusps[h], axis = h === 1 || h === 4 || h === 7 || h === 10;
       o.push(line(xy(cu, L.hin), xy(cu, R_ZIN), axis ? 'w-axis' : 'w-cusp'));
       const next = natal.cusps[h === 12 ? 1 : h + 1];
-      const m = xy(cu + n360(next - cu) / 2, (L.hout + L.hin) / 2);
+      const dir = N.houseDirection(natal.cusps);
+      const m = xy(cu + dir * n360(dir * (next - cu)) / 2, (L.hout + L.hin) / 2);
       o.push(`<text x="${f1(m[0])}" y="${f1(m[1])}" class="w-hnum">${h}</text>`);
     }
     for (const [lon, lab] of [[natal.asc, 'ASC'], [natal.mc, 'MC'], [natal.asc + 180, 'DSC'], [natal.mc + 180, 'IC']]) {
@@ -1074,6 +1076,12 @@
     const withinSign = n360(natal.asc) % 30;
     if (mode === 'natal' && !st.example && Math.min(withinSign, 30 - withinSign) * 60 <= 5) {
       note = [note, 'ASC и DSC близки к границе знака. Небольшое изменение времени рождения или расчёта может изменить указанный знак.'].filter(Boolean).join(' ');
+    }
+    if (mode === 'natal' && !st.example) {
+      const moon = n360(natal.points.find((p) => p.id === 'Moon')?.lon) % 30;
+      if (Math.min(moon, 30 - moon) * 60 <= 2 + 1e-8) {
+        note = [note, 'Луна близка к границе знака. Уточните время рождения, так как знак может измениться.'].filter(Boolean).join(' ');
+      }
     }
     $('natNote').textContent = note || '';
     $('natNote').hidden = !note;
